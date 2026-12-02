@@ -3,6 +3,11 @@ const http = require('http');
 const { Client, GatewayIntentBits, EmbedBuilder, SlashCommandBuilder } = require('discord.js');
 const fs = require('fs');
 
+// Ensure the data directory exists for the Render persistent disk
+if (!fs.existsSync('./data')) {
+    fs.mkdirSync('./data', { recursive: true });
+}
+
 // ---------- Health Check Server for Render ----------
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -34,7 +39,7 @@ const LB_ROLE_ID = '1512368957728886794';
 const REFEREE_ROLE = '1512349831908032512';
 
 // ---------- Access system ----------
-const AUTH_FILE = './authorizedUsers.json';
+const AUTH_FILE = './data/authorizedUsers.json';
 let authData = { perms: [], servers: {} };
 
 function loadAuthorizedUsers() {
@@ -68,7 +73,7 @@ function hasServerAccess(userId, serverId) {
 }
 
 // ---------- Master Leaderboard Data ----------
-const DATA_FILE = './masterLeaderboardData.json';
+const DATA_FILE = './data/masterLeaderboardData.json';
 let masterData = { ranks: [], boards: [] };
 
 const emptyRank = () => ({
@@ -91,7 +96,7 @@ function loadData() {
 }
 
 // ---------- Active Sets & Status ----------
-const CONFIG_FILE = './config.json';
+const CONFIG_FILE = './data/config.json';
 let activeSets = {};
 let statusMessageId = null;
 
@@ -109,9 +114,28 @@ function saveConfig() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify({ activeSets, statusMessageId }, null, 2));
 }
 
+// ---------- Saved Leaderboards ----------
+const SAVED_FILE = './data/savedLeaderboards.json';
+let savedLeaderboards = {};
+function loadSaved() {
+    try { savedLeaderboards = JSON.parse(fs.readFileSync(SAVED_FILE, 'utf8')); }
+    catch { savedLeaderboards = {}; }
+}
+function saveSaved() { fs.writeFileSync(SAVED_FILE, JSON.stringify(savedLeaderboards, null, 2)); }
+function generateCode() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let code;
+    do {
+        code = '';
+        for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    } while (savedLeaderboards[code]);
+    return code;
+}
+
 loadAuthorizedUsers();
 loadData();
 loadConfig();
+loadSaved();
 
 // ---------- Image Storage ----------
 async function storeImagePermanently(attachment) {
@@ -867,7 +891,6 @@ client.on('interactionCreate', async interaction => {
         const start = interaction.options.getInteger('start') - 1;
         const end = interaction.options.getInteger('end') - 1;
         
-        // 1. Push the players
         const filled = [];
         for (let i = start; i <= end; i++) {
             const r = masterData.ranks[i];
@@ -876,14 +899,13 @@ client.on('interactionCreate', async interaction => {
         for (let i = start; i <= end; i++) masterData.ranks[i] = emptyRank();
         for (let i = 0; i < filled.length; i++) masterData.ranks[start + i] = filled[i];
         
-        // 2. Auto-Update Active Sets based on new positions
         const newActiveSets = {};
         for (const oldSetId in activeSets) {
             const s = activeSets[oldSetId];
             const cNewIdx = masterData.ranks.findIndex(r => r.userId === s.challengerUser);
             const dNewIdx = masterData.ranks.findIndex(r => r.userId === s.defenderUser);
 
-            if (cNewIdx === -1 || dNewIdx === -1) continue; // Skip if a player got removed
+            if (cNewIdx === -1 || dNewIdx === -1) continue;
 
             const cNewSlot = cNewIdx + 1;
             const dNewSlot = dNewIdx + 1;
@@ -905,12 +927,10 @@ client.on('interactionCreate', async interaction => {
         const r1 = interaction.options.getInteger('rank1') - 1;
         const r2 = interaction.options.getInteger('rank2') - 1;
         
-        // 1. Swap players
         const temp = masterData.ranks[r1];
         masterData.ranks[r1] = masterData.ranks[r2];
         masterData.ranks[r2] = temp;
 
-        // 2. Auto-Update Active Sets based on new positions
         const r1Slot = r1 + 1;
         const r2Slot = r2 + 1;
         const newActiveSets = {};
