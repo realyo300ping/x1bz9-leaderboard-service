@@ -1,6 +1,18 @@
 require('dotenv').config();
+const http = require('http');
 const { Client, GatewayIntentBits, EmbedBuilder, SlashCommandBuilder } = require('discord.js');
 const fs = require('fs');
+
+// ---------- Health Check Server for Render ----------
+const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('Bot is running!\n');
+});
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, '0.0.0.0', () => {
+    console.log(`✅ Health check server listening on port ${PORT}`);
+});
+// -----------------------------------------------
 
 const client = new Client({
     intents: [
