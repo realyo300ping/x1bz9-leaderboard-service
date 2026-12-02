@@ -1,0 +1,25 @@
+{
+  "activeSets": {
+    "27-vs-26": {
+      "challengerSlot": 27,
+      "defenderSlot": 26,
+      "challengerUser": "1223955583745658915",
+      "defenderUser": "1128267207906959400",
+      "region": "Tokyo",
+      "time": "rn",
+      "ref": "1219921980153790506",
+      "timestamp": 1795787694593
+    },
+    "26-vs-25": {
+      "challengerSlot": 26,
+      "defenderSlot": 25,
+      "challengerUser": "1128267207906959400",
+      "defenderUser": "1094483602936447137",
+      "region": "Tokyo",
+      "time": "rn",
+      "ref": "1219921980153790506",
+      "timestamp": 1795787801465
+    }
+  },
+  "statusMessageId": "1568637688301752353"
+}
