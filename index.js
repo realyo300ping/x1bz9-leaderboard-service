@@ -232,21 +232,47 @@ async function updateStatusMessage() {
 // ---------- Command Definitions ----------
 const commands = [
     new SlashCommandBuilder().setName('create').setDescription('(Owner) Wipe LB and create 50 slots'),
-    new SlashCommandBuilder().setName('setrank').addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50)).addIntegerOption(o => o.setName('profile_id').setDescription('Profile ID').setRequired(true)),
-    new SlashCommandBuilder().setName('editrank').addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50)).addIntegerOption(o => o.setName('profile_id').setDescription('New Profile ID').setRequired(true)),
-    new SlashCommandBuilder().setName('profile').addIntegerOption(o => o.setName('id').setDescription('View by Profile ID').setRequired(false)).addUserOption(o => o.setName('user').setDescription('View by Discord User').setRequired(false)),
-    new SlashCommandBuilder().setName('createprofile').addUserOption(o => o.setName('user').setDescription('User to create profile for').setRequired(true)),
-    new SlashCommandBuilder().setName('manualcreateprofile').addUserOption(o => o.setName('user').setDescription('User').setRequired(true)).addStringOption(o => o.setName('roblox_username').setDescription('Roblox Username').setRequired(true)).addStringOption(o => o.setName('stage').setDescription('Stage (e.g. Stage 1 High Strong)').setRequired(true)).addStringOption(o => o.setName('country').setDescription('Country').setRequired(true)),
-    new SlashCommandBuilder().setName('editprofile').addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)).addStringOption(o => o.setName('field').setDescription('Field to edit').setRequired(true).addChoices({name: 'Roblox Username', value: 'robloxUsername'}, {name: 'Stage', value: 'stage'}, {name: 'Country', value: 'country'}, {name: 'Wins', value: 'wins'}, {name: 'Losses', value: 'losses'})).addStringOption(o => o.setName('value').setDescription('New Value').setRequired(true)),
-    new SlashCommandBuilder().setName('deleteprofile').addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)),
-    new SlashCommandBuilder().setName('voidset').addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)),
-    new SlashCommandBuilder().setName('postset').addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)).addStringOption(o => o.setName('winner').setDescription('Winning Profile ID').setRequired(true)).addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true)).addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
-    new SlashCommandBuilder().setName('giveperm').addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
+    new SlashCommandBuilder().setName('setrank').setDescription('Assign a profile to a spot')
+        .addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50))
+        .addIntegerOption(o => o.setName('profile_id').setDescription('Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('editrank').setDescription('Change the profile ID on a spot')
+        .addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50))
+        .addIntegerOption(o => o.setName('profile_id').setDescription('New Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('profile').setDescription('View a player profile')
+        .addIntegerOption(o => o.setName('id').setDescription('View by Profile ID').setRequired(false))
+        .addUserOption(o => o.setName('user').setDescription('View by Discord User').setRequired(false)),
+    new SlashCommandBuilder().setName('createprofile').setDescription('(Perm) Create a profile for a user')
+        .addUserOption(o => o.setName('user').setDescription('User to create profile for').setRequired(true)),
+    new SlashCommandBuilder().setName('manualcreateprofile').setDescription('(Owner) Manually create a profile')
+        .addUserOption(o => o.setName('user').setDescription('User').setRequired(true))
+        .addStringOption(o => o.setName('roblox_username').setDescription('Roblox Username').setRequired(true))
+        .addStringOption(o => o.setName('stage').setDescription('Stage (e.g. Stage 1 High Strong)').setRequired(true))
+        .addStringOption(o => o.setName('country').setDescription('Country').setRequired(true)),
+    new SlashCommandBuilder().setName('editprofile').setDescription('(Perm) Edit a profile')
+        .addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true))
+        .addStringOption(o => o.setName('field').setDescription('Field to edit').setRequired(true)
+            .addChoices({name: 'Roblox Username', value: 'robloxUsername'}, {name: 'Stage', value: 'stage'}, {name: 'Country', value: 'country'}, {name: 'Wins', value: 'wins'}, {name: 'Losses', value: 'losses'}))
+        .addStringOption(o => o.setName('value').setDescription('New Value').setRequired(true)),
+    new SlashCommandBuilder().setName('deleteprofile').setDescription('(Perm) Delete a profile')
+        .addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('voidset').setDescription('(Ref) Void an active ticket')
+        .addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)),
+    new SlashCommandBuilder().setName('postset').setDescription('(Ref) Post a match result')
+        .addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true))
+        .addStringOption(o => o.setName('winner').setDescription('Winning Profile ID').setRequired(true))
+        .addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true))
+        .addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
+    new SlashCommandBuilder().setName('giveperm').setDescription('(Owner) Grant perm access')
+        .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
     new SlashCommandBuilder().setName('viewmods').setDescription('(Owner) View all perms'),
     new SlashCommandBuilder().setName('view').setDescription('View LB data'),
     new SlashCommandBuilder().setName('refresh').setDescription('Refresh LB messages'),
-    new SlashCommandBuilder().setName('push').addIntegerOption(o => o.setName('start').setDescription('Start 1-50').setRequired(true)).addIntegerOption(o => o.setName('end').setDescription('End 1-50').setRequired(true)),
-    new SlashCommandBuilder().setName('swaprank').addIntegerOption(o => o.setName('spot1').setDescription('1-50').setRequired(true)).addIntegerOption(o => o.setName('spot2').setDescription('1-50').setRequired(true))
+    new SlashCommandBuilder().setName('push').setDescription('Push players up')
+        .addIntegerOption(o => o.setName('start').setDescription('Start 1-50').setRequired(true))
+        .addIntegerOption(o => o.setName('end').setDescription('End 1-50').setRequired(true)),
+    new SlashCommandBuilder().setName('swaprank').setDescription('Swap two spots')
+        .addIntegerOption(o => o.setName('spot1').setDescription('1-50').setRequired(true))
+        .addIntegerOption(o => o.setName('spot2').setDescription('1-50').setRequired(true))
 ].map(c => c.toJSON());
 
 let pendingCreate = {};
