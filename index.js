@@ -267,6 +267,8 @@ const commands = [
     new SlashCommandBuilder().setName('viewmods').setDescription('(Owner) View all perms'),
     new SlashCommandBuilder().setName('view').setDescription('View LB data'),
     new SlashCommandBuilder().setName('refresh').setDescription('Refresh LB messages'),
+    new SlashCommandBuilder().setName('resetrank').setDescription('Clear a rank slot')
+        .addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50)),
     new SlashCommandBuilder().setName('push').setDescription('Push players up')
         .addIntegerOption(o => o.setName('start').setDescription('Start 1-50').setRequired(true))
         .addIntegerOption(o => o.setName('end').setDescription('End 1-50').setRequired(true)),
@@ -513,6 +515,13 @@ client.on('interactionCreate', async interaction => {
             return interaction.reply({ content: `**LB Data:**\n${list.slice(0, 1900)}`, ephemeral: true });
         }
 
+        if (commandName === 'resetrank') {
+            const spot = interaction.options.getInteger('spot');
+            db.leaderboard[spot - 1] = null;
+            saveData();
+            return interaction.reply({ content: `✅ Cleared spot #${spot}.`, ephemeral: true });
+        }
+		
         if (commandName === 'push') {
             const start = interaction.options.getInteger('start') - 1; const end = interaction.options.getInteger('end') - 1;
             const filled = db.leaderboard.slice(start, end + 1).filter(id => id !== null);
