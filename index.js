@@ -263,8 +263,8 @@ const commands = [
         .addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true))
         .addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
     new SlashCommandBuilder().setName('giveperm').setDescription('(Owner) Grant perm access')
-    new SlashCommandBuilder().setName('removeperm').setDescription('(Owner) Remove perm access')
         .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
+    new SlashCommandBuilder().setName('removeperm').setDescription('(Owner) Remove perm access')
         .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
     new SlashCommandBuilder().setName('viewmods').setDescription('(Owner) View all perms'),
     new SlashCommandBuilder().setName('view').setDescription('View LB data'),
