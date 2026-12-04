@@ -1,24 +1,22 @@
 require('dotenv').config();
 const http = require('http');
-const { Client, GatewayIntentBits, EmbedBuilder, SlashCommandBuilder } = require('discord.js');
+const { 
+    Client, GatewayIntentBits, EmbedBuilder, SlashCommandBuilder, 
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, 
+    ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits 
+} = require('discord.js');
 const fs = require('fs');
-
-// Ensure the data directory exists for the Render persistent disk
-if (!fs.existsSync('./data')) {
-    fs.mkdirSync('./data', { recursive: true });
-}
 
 // ---------- Health Check Server for Render ----------
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Bot is running!\n');
 });
-const PORT = process.env.PORT || 3000;
-server.listen(PORT, '0.0.0.0', () => {
-    console.log(`✅ Health check server listening on port ${PORT}`);
+server.listen(process.env.PORT || 3000, '0.0.0.0', () => {
+    console.log(`✅ Health check server listening on port ${process.env.PORT || 3000}`);
 });
-// -----------------------------------------------
 
+// ---------- Client Setup ----------
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -27,951 +25,643 @@ const client = new Client({
     ]
 });
 
-const STORAGE_CHANNEL_ID = process.env.IMAGE_STORAGE_CHANNEL;
-const OWNER_ID = '1073592282122571947';
+// ---------- Hardcoded IDs ----------
+const CONFIG = {
+    SERVER_ID: '1487148456815362309',
+    OWNER_ID: '1073592282122571947',
+    STATUS_CHANNEL: '1568573241952305162',
+    PANEL_CHANNEL: '1568297908430708967',
+    TICKET_CATEGORY: '1568297194610491462',
+    LOG_CHANNEL: '1578050830593167401',
+    LB_ROLE: '1512368957728886794',
+    REF_ROLE: '1512349831908032512',
+    STAGE_ROLES: {
+        stage0: '1492134977847033950', stage1: '1568262187741487174', stage2: '1568262159375409232', stage3: '1568262116299776121',
+        high: '1568262215084015616', mid: '1568262246751019068', low: '1568262276849340477',
+        strong: '1492134976932806756', stable: '1512692629366640680', weak: '1512692248532353136'
+    },
+    COUNTRY_ROLES: {
+        korea: '1568314778299007166', china: '1568314611558654112', taiwan: '1568314676276633791', japan: '1568314519027982387',
+        philippines: '1577993190596804628', indonesia: '1577992938468679680', vietnam: '1577992956894519387', thailand: '1577996369459814510',
+        singapore: '1577996223091056640', russia: '1578004079656050688'
+    },
+    LB_CHANNELS: [
+        '1493185260609863892', // 1-10
+        '1507755590460379277', // 11-20
+        '1513188639683907674', // 21-30
+        '1568289610189250611', // 31-40
+        '1568289633190551662'  // 41-50
+    ]
+};
 
-// ---------- Hardcoded Config ----------
-const ALLOWED_SERVER = '1487148456815362309';
-const STATUS_CHANNEL = '1568573241952305162';
-const ANNOUNCE_CHANNEL = '1568292406288318656';
-const POSTSET_CHANNEL = '1568292457794240522';
-const LB_ROLE_ID = '1512368957728886794';
-const REFEREE_ROLE = '1512349831908032512';
-
-// ---------- Access system ----------
-const AUTH_FILE = './data/authorizedUsers.json';
-let authData = { perms: [], servers: {} };
-
-function loadAuthorizedUsers() {
-    try {
-        const raw = fs.readFileSync(AUTH_FILE, 'utf8');
-        const data = JSON.parse(raw);
-        if (Array.isArray(data)) {
-            authData = { perms: [...data], servers: {} };
-            saveAuthorizedUsers();
-        } else if (data && typeof data === 'object') {
-            authData = {
-                perms: Array.isArray(data.perms) ? data.perms : [],
-                servers: (data.servers && typeof data.servers === 'object') ? data.servers : {}
-            };
-        } else throw new Error('Invalid');
-    } catch (err) {
-        authData = { perms: [OWNER_ID], servers: {} };
-        saveAuthorizedUsers();
-    }
-    if (!authData.perms.includes(OWNER_ID)) {
-        authData.perms.push(OWNER_ID);
-        saveAuthorizedUsers();
-    }
-}
-function saveAuthorizedUsers() { fs.writeFileSync(AUTH_FILE, JSON.stringify(authData, null, 2)); }
-function hasPerm(userId) { return userId === OWNER_ID || authData.perms.includes(userId); }
-function hasServerAccess(userId, serverId) {
-    if (hasPerm(userId)) return true;
-    if (!serverId) return false;
-    return (authData.servers[serverId] || []).includes(userId);
-}
-
-// ---------- Master Leaderboard Data ----------
-const DATA_FILE = './data/masterLeaderboardData.json';
-let masterData = { ranks: [], boards: [] };
-
-const emptyRank = () => ({
-    userId: null, robloxUsername: null, stageText: null, imageURL: null,
-    region: null, country: null, status: 'Challengeable', wins: '0', losses: '0',
-    loaExpiresAt: null, cdExpiresAt: null
-});
-
-function saveData() { fs.writeFileSync(DATA_FILE, JSON.stringify(masterData, null, 2)); }
+// ---------- Data Management ----------
+const DATA_FILE = './data.json';
+let db = { profiles: {}, leaderboard: [], tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
 
 function loadData() {
     try {
-        const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-        masterData = raw;
-        while (masterData.ranks.length < 70) masterData.ranks.push(emptyRank());
-    } catch {
-        console.log('❌ masterLeaderboardData.json not found. Please create it.');
-        masterData = { ranks: Array.from({ length: 70 }, () => emptyRank()), boards: [] };
-    }
+        if (fs.existsSync(DATA_FILE)) {
+            db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+            if (!db.nextId) db.nextId = 1001;
+            if (!db.perms) db.perms = [];
+            if (!db.pendingVerifications) db.pendingVerifications = {};
+        }
+    } catch (err) { console.error('Data load error:', err); }
 }
-
-// ---------- Active Sets & Status ----------
-const CONFIG_FILE = './data/config.json';
-let activeSets = {};
-let statusMessageId = null;
-
-function loadConfig() {
-    try {
-        const data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-        activeSets = data.activeSets || {};
-        statusMessageId = data.statusMessageId || null;
-    } catch {
-        activeSets = {};
-        statusMessageId = null;
-    }
+function saveData() {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
 }
-function saveConfig() {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify({ activeSets, statusMessageId }, null, 2));
-}
-
-// ---------- Saved Leaderboards ----------
-const SAVED_FILE = './data/savedLeaderboards.json';
-let savedLeaderboards = {};
-function loadSaved() {
-    try { savedLeaderboards = JSON.parse(fs.readFileSync(SAVED_FILE, 'utf8')); }
-    catch { savedLeaderboards = {}; }
-}
-function saveSaved() { fs.writeFileSync(SAVED_FILE, JSON.stringify(savedLeaderboards, null, 2)); }
-function generateCode() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let code;
-    do {
-        code = '';
-        for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
-    } while (savedLeaderboards[code]);
-    return code;
-}
-
-loadAuthorizedUsers();
 loadData();
-loadConfig();
-loadSaved();
 
-// ---------- Image Storage ----------
-async function storeImagePermanently(attachment) {
-    if (!STORAGE_CHANNEL_ID) return null;
-    try {
-        const channel = await client.channels.fetch(STORAGE_CHANNEL_ID);
-        const msg = await channel.send({ files: [{ attachment: attachment.url, name: attachment.name }] });
-        return msg.attachments.first()?.url || null;
-    } catch (err) { console.error('Store image failed:', err); return null; }
-}
-
-// ---------- Helpers ----------
-function parseRobloxEntry(raw) {
-    if (!raw) return { displayName: null, profileUrl: null };
-    const match = raw.match(/^\[(.+?)\]\((https?:\/\/.+)\)$/);
-    if (match) return { displayName: match[1], profileUrl: match[2] };
-    return { displayName: raw, profileUrl: null };
-}
-
-function parseTime(str) {
-    const match = str.toLowerCase().trim().match(/^(\d+)([hd])$/);
-    if (!match) return null;
-    const val = parseInt(match[1]);
-    let ms = val * 3600000;
-    if (match[2] === 'd') ms *= 24;
-    if (ms > 14 * 86400000) return null;
-    if (ms <= 0) return null;
-    return ms;
-}
-
-// ---------- Global Board Refresh (OPTIMIZED) ----------
-async function refreshAllBoards() {
-    const promises = masterData.boards.map(async (board) => {
-        try {
-            const channel = await client.channels.fetch(board.channelId).catch(() => null);
-            if (!channel) return;
-            
-            const chunk = masterData.ranks.slice(board.start - 1, board.start + 9);
-            const embeds = buildEmbeds(chunk, board.start);
-            
-            try {
-                const msg = await channel.messages.fetch(board.messageId);
-                await msg.edit({ embeds });
-            } catch {
-                const newMsg = await channel.send({ embeds });
-                board.messageId = newMsg.id;
-            }
-        } catch (err) { console.error(`Auto-refresh board failed for ${board.channelId}:`, err); }
-    });
-    await Promise.all(promises);
+if (!db.leaderboard || db.leaderboard.length !== 50) {
+    db.leaderboard = Array(50).fill(null);
     saveData();
 }
 
-// ---------- Message Cleaner (Status Channel Only) ----------
-async function clearStatusMessages(channel) {
-    try {
-        const messages = await channel.messages.fetch({ limit: 20 });
-        const botMsgs = messages.filter(m => m.author.id === client.user.id);
-        for (const m of botMsgs.values()) {
-            await m.delete().catch(() => {});
-        }
-    } catch (err) { console.error('Failed to clear status messages:', err); }
+// ---------- Basic Helpers ----------
+const getProfile = (id) => db.profiles[id] || null;
+const getProfileByDiscord = (discordId) => Object.values(db.profiles).find(p => p.discordId === discordId);
+
+// ---------- Role Syncing Logic ----------
+function getSyncedRoles(member) {
+    const roles = member.roles.cache;
+    let stageStr = null;
+    let countryStr = null;
+
+    let mainStage = null;
+    if (roles.has(CONFIG.STAGE_ROLES.stage0)) mainStage = "0";
+    else if (roles.has(CONFIG.STAGE_ROLES.stage1)) mainStage = "1";
+    else if (roles.has(CONFIG.STAGE_ROLES.stage2)) mainStage = "2";
+    else if (roles.has(CONFIG.STAGE_ROLES.stage3)) mainStage = "3";
+
+    let subStage = null;
+    if (roles.has(CONFIG.STAGE_ROLES.high)) subStage = "High";
+    else if (roles.has(CONFIG.STAGE_ROLES.mid)) subStage = "Mid";
+    else if (roles.has(CONFIG.STAGE_ROLES.low)) subStage = "Low";
+
+    let subSubStage = null;
+    if (roles.has(CONFIG.STAGE_ROLES.strong)) subSubStage = "Strong";
+    else if (roles.has(CONFIG.STAGE_ROLES.stable)) subSubStage = "Stable";
+    else if (roles.has(CONFIG.STAGE_ROLES.weak)) subSubStage = "Weak";
+
+    if (mainStage && subStage) {
+        stageStr = `Stage ${mainStage} ${subStage}`;
+        if (subSubStage) stageStr += ` ${subSubStage}`;
+    }
+
+    const countryMap = {
+        "Korea": CONFIG.COUNTRY_ROLES.korea, "China": CONFIG.COUNTRY_ROLES.china, "Taiwan": CONFIG.COUNTRY_ROLES.taiwan, "Japan": CONFIG.COUNTRY_ROLES.japan,
+        "Philippines": CONFIG.COUNTRY_ROLES.philippines, "Indonesia": CONFIG.COUNTRY_ROLES.indonesia, "Vietnam": CONFIG.COUNTRY_ROLES.vietnam,
+        "Thailand": CONFIG.COUNTRY_ROLES.thailand, "Singapore": CONFIG.COUNTRY_ROLES.singapore, "Russia": CONFIG.COUNTRY_ROLES.russia
+    };
+    for (const [name, id] of Object.entries(countryMap)) {
+        if (roles.has(id)) { countryStr = name; break; }
+    }
+
+    return { stage: stageStr, country: countryStr };
 }
 
-// ---------- Status Message Updater ----------
+// ---------- Roblox API Helpers ----------
+async function fetchRobloxData(username) {
+    try {
+        const res = await fetch(`https://users.roblox.com/v1/usernames/users`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ usernames: [username], excludeBannedUsers: true })
+        });
+        const data = await res.json();
+        if (!data.data || data.data.length === 0) return null;
+        
+        const userId = data.data[0].id;
+        const actualName = data.data[0].name;
+        
+        const avatarRes = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=420x420&format=Png&isCircular=false`);
+        const avatarData = await avatarRes.json();
+        const avatarUrl = avatarData.data[0]?.imageUrl || null;
+        
+        return { id: userId, username: actualName, avatar: avatarUrl };
+    } catch (err) { console.error(err); return null; }
+}
+
+async function checkRobloxBio(userId, code) {
+    try {
+        const res = await fetch(`https://users.roblox.com/v1/users/${userId}`);
+        const data = await res.json();
+        return data.description && data.description.includes(code);
+    } catch { return false; }
+}
+
+function generateCode() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let code = '';
+    for (let i = 0; i < 5; i++) code += chars.charAt(Math.floor(Math.random() * chars.length));
+    return `tsbth-${code}`;
+}
+
+// ---------- Status Updater ----------
 async function updateStatusMessage() {
     const now = Date.now();
-    const loaArray = [];
-    const cdArray = [];
-    const challengeArray = [];
-    let boardNeedsRefresh = false;
+    const loaList = [];
+    const cdList = [];
+    const challengeList = [];
+    let needsRefresh = false;
 
-    for (let i = 0; i < masterData.ranks.length; i++) {
-        const r = masterData.ranks[i];
-        if (!r.userId) continue;
-        const rankNum = i + 1;
+    for (let i = 0; i < db.leaderboard.length; i++) {
+        const pid = db.leaderboard[i];
+        if (!pid) continue;
+        const p = getProfile(pid);
+        if (!p) continue;
         
-        if (r.loaExpiresAt) {
-            if (r.loaExpiresAt > now) {
-                loaArray.push({ text: `<@${r.userId}> #${rankNum} - Expire <t:${Math.floor(r.loaExpiresAt/1000)}:R>`, time: r.loaExpiresAt });
+        if (p.loaExpiresAt) {
+            if (p.loaExpiresAt > now) {
+                loaList.push({ text: `<@${p.discordId}> #${i + 1} - Expire <t:${Math.floor(p.loaExpiresAt/1000)}:R>`, time: p.loaExpiresAt });
             } else {
-                r.loaExpiresAt = null;
-                if (r.status === 'LOA') r.status = 'Challengeable';
-                saveData();
-                boardNeedsRefresh = true;
+                p.loaExpiresAt = null;
+                if (p.status === 'LOA') p.status = 'Challengeable';
+                needsRefresh = true;
             }
         }
-        
-        if (r.cdExpiresAt) {
-            if (r.cdExpiresAt > now) {
-                cdArray.push({ text: `<@${r.userId}> #${rankNum} - Expire <t:${Math.floor(r.cdExpiresAt/1000)}:R>`, time: r.cdExpiresAt });
+        if (p.cdExpiresAt) {
+            if (p.cdExpiresAt > now) {
+                cdList.push({ text: `<@${p.discordId}> #${i + 1} - Expire <t:${Math.floor(p.cdExpiresAt/1000)}:R>`, time: p.cdExpiresAt });
             } else {
-                r.cdExpiresAt = null;
-                if (r.status === 'Cooldown') r.status = 'Challengeable';
-                saveData();
-                boardNeedsRefresh = true;
+                p.cdExpiresAt = null;
+                if (p.status === 'Cooldown') p.status = 'Challengeable';
+                needsRefresh = true;
             }
         }
     }
 
-    if (boardNeedsRefresh) await refreshAllBoards();
-
-    for (const setId in activeSets) {
-        const s = activeSets[setId];
-        challengeArray.push({ 
-            text: `<@${s.defenderUser}> #${s.defenderSlot} is being challenged by <@${s.challengerUser}> #${s.challengerSlot}`,
-            time: s.timestamp 
-        });
+    for (const tid in db.tickets) {
+        const t = db.tickets[tid];
+        const c = getProfile(t.challengerId);
+        const d = getProfile(t.defenderId);
+        if (c && d) {
+            const cSpot = db.leaderboard.indexOf(c.id) + 1;
+            const dSpot = db.leaderboard.indexOf(d.id) + 1;
+            challengeList.push(`<@${d.discordId}> #${dSpot} is being challenged by <@${c.discordId}> #${cSpot}`);
+        }
     }
 
-    loaArray.sort((a, b) => a.time - b.time);
-    cdArray.sort((a, b) => a.time - b.time);
-    challengeArray.sort((a, b) => a.time - b.time);
+    if (needsRefresh) saveData();
 
-    const loaText = loaArray.length ? loaArray.map(x => x.text).join('\n') : 'None';
-    const cdText = cdArray.length ? cdArray.map(x => x.text).join('\n') : 'None';
-    const challengeText = challengeArray.length ? challengeArray.map(x => x.text).join('\n') : 'None';
+    loaList.sort((a, b) => a.time - b.time);
+    cdList.sort((a, b) => a.time - b.time);
+
+    const loaText = loaList.length ? loaList.map(x => x.text).join('\n') : 'None';
+    const cdText = cdList.length ? cdList.map(x => x.text).join('\n') : 'None';
+    const challengeText = challengeList.length ? challengeList.join('\n') : 'None';
 
     const content = `**Current LOA**\n${loaText}\n\n**Current Cooldowns**\n${cdText}\n\n**Current Challenging**\n${challengeText}`;
 
     try {
-        const ch = await client.channels.fetch(STATUS_CHANNEL).catch(() => null);
+        const ch = await client.channels.fetch(CONFIG.STATUS_CHANNEL).catch(() => null);
         if (!ch) return;
-        if (statusMessageId) {
+        if (db.statusMessageId) {
             try {
-                const msg = await ch.messages.fetch(statusMessageId);
+                const msg = await ch.messages.fetch(db.statusMessageId);
                 await msg.edit(content);
                 return;
-            } catch { statusMessageId = null; }
+            } catch { db.statusMessageId = null; }
         }
-        
-        await clearStatusMessages(ch);
         const msg = await ch.send(content);
-        statusMessageId = msg.id;
-        saveConfig();
+        db.statusMessageId = msg.id;
+        saveData();
     } catch (err) { console.error('Status update failed:', err); }
 }
 
-// ---------- Auto Role Sync ----------
-async function syncRoles() {
-    const guild = client.guilds.cache.get(ALLOWED_SERVER);
-    if (!guild) return;
-    const role = guild.roles.cache.get(LB_ROLE_ID);
-    if (!role) return;
-
-    try {
-        const members = await guild.members.fetch();
-        const lbUsers = new Set();
-        
-        for (const r of masterData.ranks) {
-            if (r.userId) lbUsers.add(r.userId);
-        }
-
-        for (const [id, member] of members) {
-            if (member.user.bot) continue;
-            const hasRole = member.roles.cache.has(LB_ROLE_ID);
-            if (lbUsers.has(id) && !hasRole) {
-                await member.roles.add(LB_ROLE_ID).catch(() => {});
-            } else if (!lbUsers.has(id) && hasRole) {
-                await member.roles.remove(LB_ROLE_ID).catch(() => {});
-            }
-        }
-    } catch (err) { console.error('Role sync failed:', err); }
-}
-
-// ---------- Embed Builder ----------
-function buildEmbeds(rankChunk, startRank) {
-    const embeds = [];
-    const gradientLineURL = 'https://cdn.discordapp.com/attachments/1327188364885102594/1443075988580995203/fixedbulletlines.gif?ex=6a2a26be&is=6a28d53e&hm=f5b93a84eb915e4021001f43e684d44e6169ca6ff988c4fcedeac9d5c774aac9&';
-
-    for (let i = 0; i < rankChunk.length; i++) {
-        const r = rankChunk[i] || {};
-        const isVacant = !r.userId && !r.robloxUsername;
-        const color = isVacant ? '#606060' : '#000000';
-        const rankNumber = startRank + i;
-
-        const embed = new EmbedBuilder().setColor(color).setImage(gradientLineURL);
-
-        if (isVacant) {
-            embed.setTitle(`Rank #${rankNumber} - Vacant`);
-        } else {
-            const userPing = r.userId ? `<@${r.userId}>` : 'null';
-            const { displayName, profileUrl } = parseRobloxEntry(r.robloxUsername);
-            const robloxDisplay = displayName || 'null';
-
-            let description =
-                `| ${userPing} |\n` +
-                `Region: **${r.region || 'null'}**\n` +
-                `Country: ${r.country || 'null'}\n` +
-                `Stage: **${r.stageText || 'null'}**\n` +
-                `-# Status: ${r.status || 'null'}\n` +
-                `-# wins: ${r.wins || 'null'} losses: ${r.losses || 'null'}`;
-
-            if (profileUrl) description += `\n\n**[Click on me to check the user's Roblox Profile!](${profileUrl})**`;
-
-            embed.setTitle(`Rank #${rankNumber} - ${robloxDisplay}`);
-            embed.setDescription(description);
-            if (r.imageURL) embed.setThumbnail(r.imageURL);
-        }
-        embeds.push(embed);
-    }
-    return embeds;
-}
-
-// ---------- Commands ----------
+// ---------- Command Definitions ----------
 const commands = [
-    new SlashCommandBuilder()
-        .setName('create')
-        .setDescription('(Owner ONLY) Create/overwrite the leaderboard in this channel'),
-    new SlashCommandBuilder()
-        .setName('setrank')
-        .setDescription('Fill a rank with player data')
-        .addIntegerOption(o => o.setName('rank').setDescription('Rank number (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addUserOption(o => o.setName('user').setDescription('Discord user to ping').setRequired(true))
-        .addStringOption(o => o.setName('roblox_username').setDescription('Roblox username (use [name](link) for profile)').setRequired(true))
-        .addStringOption(o => o.setName('stage').setDescription('Stage').setRequired(true))
-        .addStringOption(o => o.setName('region').setDescription('Region').setRequired(true))
-        .addStringOption(o => o.setName('country').setDescription('Country').setRequired(true))
-        .addStringOption(o => o.setName('image_url').setDescription('Image URL for thumbnail').setRequired(false))
-        .addAttachmentOption(o => o.setName('image_file').setDescription('Or upload an image file directly').setRequired(false)),
-    new SlashCommandBuilder()
-        .setName('editrank')
-        .setDescription('Edit an existing rank (empty fields keep their current value)')
-        .addIntegerOption(o => o.setName('rank').setDescription('Rank number (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addUserOption(o => o.setName('user').setDescription('Change Discord user').setRequired(false))
-        .addStringOption(o => o.setName('roblox_username').setDescription('Change Roblox username').setRequired(false))
-        .addStringOption(o => o.setName('stage').setDescription('Change Stage').setRequired(false))
-        .addStringOption(o => o.setName('region').setDescription('Change Region').setRequired(false))
-        .addStringOption(o => o.setName('country').setDescription('Change Country').setRequired(false))
-        .addStringOption(o => o.setName('image_url').setDescription('Change image URL').setRequired(false))
-        .addAttachmentOption(o => o.setName('image_file').setDescription('Change image file').setRequired(false)),
-    new SlashCommandBuilder()
-        .setName('masteredit')
-        .setDescription('(Owner ONLY) Force edit any rank data including stats')
-        .addIntegerOption(o => o.setName('rank').setDescription('Rank number (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addUserOption(o => o.setName('user').setDescription('Change Discord user').setRequired(false))
-        .addStringOption(o => o.setName('roblox_username').setDescription('Change Roblox username').setRequired(false))
-        .addStringOption(o => o.setName('stage').setDescription('Change Stage').setRequired(false))
-        .addStringOption(o => o.setName('region').setDescription('Change Region').setRequired(false))
-        .addStringOption(o => o.setName('country').setDescription('Change Country').setRequired(false))
-        .addStringOption(o => o.setName('status').setDescription('Change Status').setRequired(false))
-        .addStringOption(o => o.setName('wins').setDescription('Change Wins').setRequired(false))
-        .addStringOption(o => o.setName('losses').setDescription('Change Losses').setRequired(false))
-        .addStringOption(o => o.setName('image_url').setDescription('Change image URL').setRequired(false))
-        .addAttachmentOption(o => o.setName('image_file').setDescription('Change image file').setRequired(false)),
-    new SlashCommandBuilder()
-        .setName('masterstatus')
-        .setDescription('(Owner ONLY) Manually manage LOA and Cooldowns')
-        .addStringOption(o => o.setName('action')
-            .setDescription('Select the action to perform')
-            .setRequired(true)
-            .addChoices(
-                { name: 'Add LOA', value: 'add_loa' },
-                { name: 'Add Cooldown', value: 'add_cd' },
-                { name: 'Remove LOA', value: 'remove_loa' },
-                { name: 'Remove Cooldown', value: 'remove_cd' }
-            ))
-        .addUserOption(o => o.setName('user').setDescription('The user (Required for Add actions)').setRequired(false))
-        .addStringOption(o => o.setName('duration').setDescription('Duration (e.g. 3d, 12h) - Required for Add actions').setRequired(false))
-        .addStringOption(o => o.setName('target').setDescription('Select active LOA/CD (Required for Remove actions)').setRequired(false).setAutocomplete(true)),
-    new SlashCommandBuilder()
-        .setName('setloa')
-        .setDescription('Set a player to LOA status')
-        .addIntegerOption(o => o.setName('rank').setDescription('Rank number (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addStringOption(o => o.setName('time').setDescription('Duration (e.g. 3d, 12h, max 14d)').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('anncset')
-        .setDescription('Announce a challenge set')
-        .addIntegerOption(o => o.setName('challenger').setDescription('Challenger rank (lower)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addIntegerOption(o => o.setName('defender').setDescription('Defender rank (higher)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addStringOption(o => o.setName('region').setDescription('Region').setRequired(true))
-        .addStringOption(o => o.setName('time').setDescription('Time').setRequired(true))
-        .addUserOption(o => o.setName('ref').setDescription('Referee').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('postset')
-        .setDescription('Record a match result from an announced set')
-        .addStringOption(o => o.setName('set_id').setDescription('Select the announced set').setRequired(true).setAutocomplete(true))
-        .addIntegerOption(o => o.setName('winner').setDescription('The winning rank').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addStringOption(o => o.setName('score').setDescription('Overall score').setRequired(true))
-        .addBooleanOption(o => o.setName('post').setDescription('Post the result message?').setRequired(true))
-        .addStringOption(o => o.setName('region1').setDescription('Region 1 name').setRequired(false))
-        .addStringOption(o => o.setName('regionscore1').setDescription('Region 1 score').setRequired(false))
-        .addUserOption(o => o.setName('regionwinner1').setDescription('Region 1 winner').setRequired(false))
-        .addStringOption(o => o.setName('region2').setDescription('Region 2 name').setRequired(false))
-        .addStringOption(o => o.setName('regionscore2').setDescription('Region 2 score').setRequired(false))
-        .addUserOption(o => o.setName('regionwinner2').setDescription('Region 2 winner').setRequired(false))
-        .addStringOption(o => o.setName('region3').setDescription('Region 3 name').setRequired(false))
-        .addStringOption(o => o.setName('regionscore3').setDescription('Region 3 score').setRequired(false))
-        .addUserOption(o => o.setName('regionwinner3').setDescription('Region 3 winner').setRequired(false))
-        .addStringOption(o => o.setName('note').setDescription('Note').setRequired(false)),
-    new SlashCommandBuilder()
-        .setName('swaprank')
-        .setDescription('Swap the data of two ranks')
-        .addIntegerOption(o => o.setName('rank1').setDescription('First rank (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addIntegerOption(o => o.setName('rank2').setDescription('Second rank (1-70)').setRequired(true).setMinValue(1).setMaxValue(70)),
-    new SlashCommandBuilder()
-        .setName('resetrank')
-        .setDescription('Clear a rank (set to Vacant)')
-        .addIntegerOption(o => o.setName('rank').setDescription('Rank number (1-70)').setRequired(true).setMinValue(1).setMaxValue(70)),
-    new SlashCommandBuilder()
-        .setName('push')
-        .setDescription('Remove vacant gaps by pushing players upward')
-        .addIntegerOption(o => o.setName('start').setDescription('Starting rank (1-70)').setRequired(true).setMinValue(1).setMaxValue(70))
-        .addIntegerOption(o => o.setName('end').setDescription('Ending rank (1-70)').setRequired(true).setMinValue(1).setMaxValue(70)),
-    new SlashCommandBuilder().setName('refresh').setDescription('Update the leaderboard appearance'),
-    new SlashCommandBuilder().setName('view').setDescription('View current leaderboard data'),
-    new SlashCommandBuilder()
-        .setName('clearsets')
-        .setDescription('(Owner ONLY) Emergency wipe of all active sets'),
-    new SlashCommandBuilder()
-        .setName('giveaccess')
-        .setDescription('Grant LB access in THIS server')
-        .addUserOption(o => o.setName('user').setDescription('The user').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('removeaccess')
-        .setDescription('Revoke LB access in THIS server')
-        .addUserOption(o => o.setName('user').setDescription('The user').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('giveperm')
-        .setDescription('(Owner only) Grant GLOBAL perm access')
-        .addUserOption(o => o.setName('user').setDescription('The user').setRequired(true)),
-    new SlashCommandBuilder()
-        .setName('savelb')
-        .setDescription('Save the current leaderboard and get a code (sent to your DMs)'),
-    new SlashCommandBuilder()
-        .setName('loadlb')
-        .setDescription('Load a saved leaderboard into this channel')
-        .addStringOption(o => o.setName('code').setDescription('The code from /savelb').setRequired(true))
-];
+    new SlashCommandBuilder().setName('create').setDescription('(Owner) Wipe LB and create 50 slots'),
+    new SlashCommandBuilder().setName('setrank').addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50)).addIntegerOption(o => o.setName('profile_id').setDescription('Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('editrank').addIntegerOption(o => o.setName('spot').setDescription('1-50').setRequired(true).setMinValue(1).setMaxValue(50)).addIntegerOption(o => o.setName('profile_id').setDescription('New Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('profile').addIntegerOption(o => o.setName('id').setDescription('View by Profile ID').setRequired(false)).addUserOption(o => o.setName('user').setDescription('View by Discord User').setRequired(false)),
+    new SlashCommandBuilder().setName('createprofile').addUserOption(o => o.setName('user').setDescription('User to create profile for').setRequired(true)),
+    new SlashCommandBuilder().setName('manualcreateprofile').addUserOption(o => o.setName('user').setDescription('User').setRequired(true)).addStringOption(o => o.setName('roblox_username').setDescription('Roblox Username').setRequired(true)).addStringOption(o => o.setName('stage').setDescription('Stage (e.g. Stage 1 High Strong)').setRequired(true)).addStringOption(o => o.setName('country').setDescription('Country').setRequired(true)),
+    new SlashCommandBuilder().setName('editprofile').addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)).addStringOption(o => o.setName('field').setDescription('Field to edit').setRequired(true).addChoices({name: 'Roblox Username', value: 'robloxUsername'}, {name: 'Stage', value: 'stage'}, {name: 'Country', value: 'country'}, {name: 'Wins', value: 'wins'}, {name: 'Losses', value: 'losses'})).addStringOption(o => o.setName('value').setDescription('New Value').setRequired(true)),
+    new SlashCommandBuilder().setName('deleteprofile').addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)),
+    new SlashCommandBuilder().setName('voidset').addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)),
+    new SlashCommandBuilder().setName('postset').addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)).addStringOption(o => o.setName('winner').setDescription('Winning Profile ID').setRequired(true)).addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true)).addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
+    new SlashCommandBuilder().setName('giveperm').addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
+    new SlashCommandBuilder().setName('viewmods').setDescription('(Owner) View all perms'),
+    new SlashCommandBuilder().setName('view').setDescription('View LB data'),
+    new SlashCommandBuilder().setName('refresh').setDescription('Refresh LB messages'),
+    new SlashCommandBuilder().setName('push').addIntegerOption(o => o.setName('start').setDescription('Start 1-50').setRequired(true)).addIntegerOption(o => o.setName('end').setDescription('End 1-50').setRequired(true)),
+    new SlashCommandBuilder().setName('swaprank').addIntegerOption(o => o.setName('spot1').setDescription('1-50').setRequired(true)).addIntegerOption(o => o.setName('spot2').setDescription('1-50').setRequired(true))
+].map(c => c.toJSON());
 
-const commandNames = commands.map(c => c.name);
+let pendingCreate = {};
 
 client.once('ready', async () => {
     console.log(`✅ Logged in as ${client.user.tag}`);
     await client.application.commands.set(commands);
-    console.log('Global commands registered.');
+    console.log('Commands registered.');
+    
+    // Setup Panel
+    const ch = await client.channels.fetch(CONFIG.PANEL_CHANNEL).catch(() => null);
+    if (ch) {
+        const msgs = await ch.messages.fetch({ limit: 10 });
+        if (!msgs.some(m => m.author.id === client.user.id)) {
+            const embed = new EmbedBuilder().setColor('#2F3136').setTitle('Challenge Tickets').setDescription(`**Challenge**: challenge a player above you on the leaderboard.\n**Create**: make your profile (one profile works in every server).\n**Update**: sync your profile with your current roles.\n\n**Challenge Range**:\n31-50 = 3 range\n11-30 = 2 range\n1-10 = 1 range\n\n**Rank Requirements**:\ntop 31-50 lb = 2 high+\ntop 11-30 lb = 1 low+\ntop 1-10 lb = 1 mid+`);
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_challenge').setLabel('Challenge').setStyle(ButtonStyle.Primary),
+                new ButtonBuilder().setCustomId('btn_create').setLabel('Create').setStyle(ButtonStyle.Success),
+                new ButtonBuilder().setCustomId('btn_update').setLabel('Update').setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder().setCustomId('btn_unverify').setLabel('Force Unverify').setStyle(ButtonStyle.Danger)
+            );
+            await ch.send({ embeds: [embed], components: [row] });
+        }
+    }
+    // Start Status Loop
     setInterval(updateStatusMessage, 60000);
-    setInterval(syncRoles, 300000);
     updateStatusMessage();
-    syncRoles();
 });
 
+// ---------- Logger Helper ----------
+async function logAction(guild, executorId, action, details) {
+    try {
+        const logCh = await guild.channels.fetch(CONFIG.LOG_CHANNEL);
+        if (!logCh) return;
+        const embed = new EmbedBuilder().setColor('#FF0000').setTitle('📝 Log').addFields({ name: 'Executor', value: `<@${executorId}> (${executorId})`, inline: true }, { name: 'Action', value: action, inline: true }, { name: 'Details', value: details }).setTimestamp();
+        await logCh.send({ embeds: [embed] });
+    } catch (e) { console.error('Log failed', e); }
+}
+
+// ---------- Profile Embed Generator ----------
+function generateProfileEmbed(profile, member) {
+    const lbIndex = db.leaderboard.indexOf(profile.id);
+    const rankStr = lbIndex !== -1 ? `#${lbIndex + 1}` : 'Not on leaderboard';
+    const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
+    const joinedTs = member ? Math.floor(member.joinedTimestamp / 1000) : Math.floor(Date.now() / 1000);
+
+    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
+    if (profile.avatarUrl) embed.setThumbnail(profile.avatarUrl);
+    return embed;
+}
+
+// ---------- Leaderboard Display Logic ----------
+async function updateLB() {
+    for (let i = 0; i < 5; i++) {
+        const chId = CONFIG.LB_CHANNELS[i];
+        const ch = await client.channels.fetch(chId).catch(() => null);
+        if (!ch) continue;
+        
+        const embeds = [];
+        for (let j = 0; j < 10; j++) {
+            const spot = i * 10 + j;
+            const pid = db.leaderboard[spot];
+            const profile = pid ? getProfile(pid) : null;
+            
+            const embed = new EmbedBuilder().setColor(profile ? '#000000' : '#606060').setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+            if (profile) {
+                const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
+                embed.setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${profile.country}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
+            }
+            embeds.push(embed);
+        }
+        await ch.send({ embeds }).catch(() => {});
+    }
+}
+
+// ---------- Unified Interaction Handler ----------
 client.on('interactionCreate', async interaction => {
-    // ---------- Autocomplete ----------
-    if (interaction.isAutocomplete()) {
-        if (interaction.commandName === 'postset') {
-            const focused = interaction.options.getFocused();
-            const choices = [];
-            for (const setId in activeSets) {
-                if (setId.startsWith(focused)) {
-                    const s = activeSets[setId];
-                    choices.push({ name: `${setId} (${s.region})`, value: setId });
-                }
-            }
-            await interaction.respond(choices.slice(0, 25));
-        } 
-        else if (interaction.commandName === 'masterstatus') {
-            const focused = interaction.options.getFocused(true);
-            if (focused.name === 'target') {
-                const action = interaction.options.getString('action');
-                const choices = [];
-                const now = Date.now();
-
-                if (action === 'remove_loa' || action === 'remove_cd') {
-                    for (let i = 0; i < masterData.ranks.length; i++) {
-                        const r = masterData.ranks[i];
-                        if (!r.userId) continue;
-                        const rankNum = i + 1;
-                        
-                        if (action === 'remove_loa' && r.loaExpiresAt && r.loaExpiresAt > now) {
-                            const text = `<@${r.userId}> #${rankNum} (Ends <t:${Math.floor(r.loaExpiresAt/1000)}:R>)`;
-                            if (text.toLowerCase().includes(focused.value.toLowerCase())) {
-                                choices.push({ name: text, value: `slot:${i}` });
-                            }
-                        }
-                        if (action === 'remove_cd' && r.cdExpiresAt && r.cdExpiresAt > now) {
-                            const text = `<@${r.userId}> #${rankNum} (Ends <t:${Math.floor(r.cdExpiresAt/1000)}:R>)`;
-                            if (text.toLowerCase().includes(focused.value.toLowerCase())) {
-                                choices.push({ name: text, value: `slot:${i}` });
-                            }
-                        }
-                    }
-                }
-                await interaction.respond(choices.slice(0, 25));
-            }
-        }
+    const { user, guildId, guild } = interaction;
+    if (guildId !== CONFIG.SERVER_ID) {
+        if (interaction.isRepliable()) return interaction.reply({ content: 'Bot locked to main server.', ephemeral: true });
         return;
     }
 
-    if (!interaction.isCommand()) return;
-    if (!commandNames.includes(interaction.commandName)) return;
+    const isOwner = user.id === CONFIG.OWNER_ID;
+    const isPerm = db.perms?.includes(user.id) || isOwner; 
+    const isRef = interaction.member?.roles.cache.has(CONFIG.REF_ROLE) || isPerm;
 
-    if (interaction.guildId !== ALLOWED_SERVER) {
-        return interaction.reply({ content: '❌ This bot is locked to a specific server.', ephemeral: true });
-    }
+    // ---------- CHAT COMMANDS ----------
+    if (interaction.isChatInputCommand()) {
+        const { commandName } = interaction;
 
-    loadAuthorizedUsers();
-    const sub = interaction.commandName;
-    const userId = interaction.user.id;
-    const member = interaction.member;
-
-    // Role checks
-    const hasRefereeRole = member && member.roles && member.roles.cache.has(REFEREE_ROLE);
-    const canManageSets = hasRefereeRole || hasServerAccess(userId, interaction.guildId);
-
-    if (sub === 'create') {
-        return interaction.reply({ content: '❌ Leaderboards are locked. Please ask <@1073592282122571947> if you need a new one.', ephemeral: true });
-    }
-
-    if (['giveperm', 'masteredit', 'masterstatus', 'clearsets'].includes(sub) && userId !== OWNER_ID) {
-        return interaction.reply({ content: '❌ Owner only.', ephemeral: true });
-    }
-
-    if (['giveaccess', 'removeaccess'].includes(sub) && !hasPerm(userId)) {
-        return interaction.reply({ content: '❌ You need perm access to manage users.', ephemeral: true });
-    }
-
-    // Referee check for Set commands
-    if (['anncset', 'postset'].includes(sub)) {
-        if (!canManageSets) {
-            return interaction.reply({ content: '❌ You need LB access or Referee role to use this.', ephemeral: true });
-        }
-    } else if (!hasServerAccess(userId, interaction.guildId)) {
-        return interaction.reply({ content: '❌ Not authorized in this server.', ephemeral: true });
-    }
-
-    // ---------- DEFER EVERYTHING BELOW THIS LINE TO PREVENT TIMEOUTS ----------
-    if (!interaction.deferred && !interaction.replied) {
-        await interaction.deferReply({ ephemeral: true });
-    }
-
-    // ---------- /clearsets ----------
-    if (sub === 'clearsets') {
-        activeSets = {};
-        saveConfig();
-        for (let i = 0; i < masterData.ranks.length; i++) {
-            if (masterData.ranks[i].status === 'Being Challenged') {
-                masterData.ranks[i].status = 'Challengeable';
+        if (commandName === 'create') {
+            if (!isOwner) return interaction.reply({ content: 'Owner only.', ephemeral: true });
+            if (db.leaderboard.some(id => id !== null)) {
+                const code = Math.floor(1000 + Math.random() * 9000).toString();
+                pendingCreate[user.id] = code;
+                const modal = new ModalBuilder().setCustomId('modal_confirm_create').setTitle('Confirm Wipe');
+                const input = new TextInputBuilder().setCustomId('confirm_code').setLabel(`Type the code: ${code}`).setStyle(TextInputStyle.Short).setRequired(true);
+                modal.addComponents(new ActionRowBuilder().addComponents(input));
+                return interaction.showModal(modal);
             }
-        }
-        saveData();
-        await refreshAllBoards();
-        await updateStatusMessage();
-        return interaction.editReply({ content: '✅ All active sets have been wiped and defender statuses reset.' });
-    }
-
-    // ---------- /masterstatus ----------
-    if (sub === 'masterstatus') {
-        const action = interaction.options.getString('action');
-
-        if (action === 'add_loa' || action === 'add_cd') {
-            const target = interaction.options.getUser('user');
-            const durationStr = interaction.options.getString('duration');
-            
-            if (!target || !durationStr) return interaction.editReply(`❌ You must provide both \`user\` and \`duration\`.`);
-
-            const ms = parseTime(durationStr);
-            if (!ms) return interaction.editReply('❌ Invalid duration.');
-
-            let found = false;
-            for (let i = 0; i < masterData.ranks.length; i++) {
-                const r = masterData.ranks[i];
-                if (r.userId === target.id) {
-                    found = true;
-                    if (action === 'add_loa') {
-                        r.status = 'LOA';
-                        r.loaExpiresAt = Date.now() + ms;
-                    } else {
-                        r.status = 'Cooldown';
-                        r.cdExpiresAt = Date.now() + ms;
-                    }
-                }
-            }
-            if (!found) return interaction.editReply('❌ User is not on any leaderboard.');
-            saveData();
-            await refreshAllBoards();
-            await updateStatusMessage();
-            return interaction.editReply(`✅ Added status to <@${target.id}> for ${durationStr}.`);
+            db.leaderboard = Array(50).fill(null); saveData();
+            return interaction.reply({ content: '✅ Leaderboard wiped and 50 empty slots created.', ephemeral: true });
         }
 
-        if (action === 'remove_loa' || action === 'remove_cd') {
-            const targetStr = interaction.options.getString('target');
-            if (!targetStr) return interaction.editReply(`❌ You must select a \`target\`.`);
+        const requiresPerm = ['createprofile', 'manualcreateprofile', 'editprofile', 'deleteprofile', 'giveperm'];
+        if (requiresPerm.includes(commandName) && !isPerm && !isOwner) return interaction.reply({ content: '❌ You need Perm access.', ephemeral: true });
+        if (commandName === 'manualcreateprofile' && !isOwner) return interaction.reply({ content: '❌ Owner only.', ephemeral: true });
+        if (commandName === 'viewmods' && !isOwner) return interaction.reply({ content: '❌ Owner only.', ephemeral: true });
+        if (['voidset', 'postset'].includes(commandName) && !isRef) return interaction.reply({ content: '❌ You need Ref access.', ephemeral: true });
 
-            const slotStr = targetStr.replace('slot:', '');
-            const slot = parseInt(slotStr);
-            
-            const r = masterData.ranks[slot];
-            if (!r) return interaction.editReply('❌ Invalid target.');
+        if (commandName === 'setrank') {
+            const spot = interaction.options.getInteger('spot');
+            const profileId = interaction.options.getInteger('profile_id').toString();
+            if (!getProfile(profileId)) return interaction.reply({ content: `❌ Profile ID ${profileId} does not exist.`, ephemeral: true });
+            db.leaderboard[spot - 1] = profileId; saveData();
+            return interaction.reply({ content: `✅ Assigned Profile #${profileId} to spot #${spot}.`, ephemeral: true });
+        }
 
-            if (action === 'remove_loa') {
-                r.loaExpiresAt = null;
-                if (r.status === 'LOA') r.status = 'Challengeable';
+        if (commandName === 'editrank') {
+            const spot = interaction.options.getInteger('spot');
+            const profileId = interaction.options.getInteger('profile_id').toString();
+            if (!getProfile(profileId)) return interaction.reply({ content: `❌ Profile ID ${profileId} does not exist.`, ephemeral: true });
+            db.leaderboard[spot - 1] = profileId; saveData();
+            return interaction.reply({ content: `✅ Spot #${spot} is now Profile #${profileId}.`, ephemeral: true });
+        }
+
+        if (commandName === 'profile') {
+            const idOpt = interaction.options.getInteger('id');
+            const userOpt = interaction.options.getUser('user');
+            let targetProfile = null;
+            if (idOpt) {
+                targetProfile = getProfile(idOpt.toString());
+                if (!targetProfile) return interaction.reply({ content: `❌ Profile ID ${idOpt} does not exist.`, ephemeral: true });
+            } else if (userOpt) {
+                targetProfile = getProfileByDiscord(userOpt.id);
+                if (!targetProfile) return interaction.reply({ content: `❌ <@${userOpt.id}> does not have a profile.`, ephemeral: true });
             } else {
-                r.cdExpiresAt = null;
-                if (r.status === 'Cooldown') r.status = 'Challengeable';
+                targetProfile = getProfileByDiscord(user.id);
+                if (!targetProfile) return interaction.reply({ content: `❌ You do not have a profile.`, ephemeral: true });
+            }
+            const targetMember = await interaction.guild.members.fetch(targetProfile.discordId).catch(() => null);
+            return interaction.reply({ embeds: [generateProfileEmbed(targetProfile, targetMember)] });
+        }
+
+        if (commandName === 'createprofile') {
+            const targetUser = interaction.options.getUser('user');
+            const targetMember = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+            if (!targetMember) return interaction.reply({ content: 'User not found in server.', ephemeral: true });
+            if (getProfileByDiscord(targetUser.id)) return interaction.reply({ content: `❌ <@${targetUser.id}> already has a profile.`, ephemeral: true });
+            const synced = getSyncedRoles(targetMember);
+            if (!synced.stage || !synced.country) return interaction.reply({ content: `❌ User is missing required Stage or Country roles.`, ephemeral: true });
+            const newId = db.nextId.toString(); db.nextId++;
+            db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: 'Unverified', robloxId: null, avatarUrl: null, stage: synced.stage, country: synced.country, wins: 0, losses: 0, streak: 0 };
+            saveData();
+            return interaction.reply({ content: `✅ Created profile **#${newId}** for <@${targetUser.id}>.`, ephemeral: true });
+        }
+
+        if (commandName === 'manualcreateprofile') {
+            const targetUser = interaction.options.getUser('user');
+            const rbxName = interaction.options.getString('roblox_username');
+            const stage = interaction.options.getString('stage');
+            const country = interaction.options.getString('country');
+            if (getProfileByDiscord(targetUser.id)) return interaction.reply({ content: `❌ <@${targetUser.id}> already has a profile.`, ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
+            const rbxData = await fetchRobloxData(rbxName);
+            const newId = db.nextId.toString(); db.nextId++;
+            db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: rbxData ? rbxData.username : rbxName, robloxId: rbxData ? rbxData.id : null, avatarUrl: rbxData ? rbxData.avatar : null, stage, country, wins: 0, losses: 0, streak: 0 };
+            saveData();
+            return interaction.editReply({ content: `✅ Manually created Profile **#${newId}**.` });
+        }
+
+        if (commandName === 'editprofile') {
+            const id = interaction.options.getInteger('id').toString();
+            const field = interaction.options.getString('field');
+            const value = interaction.options.getString('value');
+            const profile = getProfile(id);
+            if (!profile) return interaction.reply({ content: `❌ Profile ID ${id} does not exist.`, ephemeral: true });
+            profile[field] = isNaN(value) ? value : parseInt(value); saveData();
+            return interaction.reply({ content: `✅ Updated **${field}** for Profile #${id} to \`${value}\`.`, ephemeral: true });
+        }
+
+        if (commandName === 'deleteprofile') {
+            const id = interaction.options.getInteger('id').toString();
+            if (!getProfile(id)) return interaction.reply({ content: `❌ Profile ID ${id} does not exist.`, ephemeral: true });
+            delete db.profiles[id]; db.leaderboard = db.leaderboard.map(pId => pId === id ? null : pId); saveData();
+            return interaction.reply({ content: `✅ Deleted Profile #${id} and removed from LB.`, ephemeral: true });
+        }
+
+        if (commandName === 'postset') {
+            const ticketId = interaction.options.getString('ticket_id');
+            const winnerId = interaction.options.getString('winner');
+            const score = interaction.options.getString('score');
+            const ticket = db.tickets[ticketId];
+            if (!ticket) return interaction.reply({ content: '❌ Invalid ticket ID.', ephemeral: true });
+            const cProfile = getProfile(ticket.challengerId); const dProfile = getProfile(ticket.defenderId);
+            if (!cProfile || !dProfile) return interaction.reply({ content: '❌ Profiles missing.', ephemeral: true });
+            let winner = winnerId === cProfile.id ? cProfile : (winnerId === dProfile.id ? dProfile : null);
+            if (!winner) return interaction.reply({ content: '❌ Winner ID must be in the ticket.', ephemeral: true });
+            const loser = winner.id === cProfile.id ? dProfile : cProfile;
+            const cSpot = db.leaderboard.indexOf(cProfile.id); const dSpot = db.leaderboard.indexOf(dProfile.id);
+            if (cSpot > dSpot) { db.leaderboard[dSpot] = cProfile.id; db.leaderboard[cSpot] = dProfile.id; }
+            winner.wins++; winner.streak = (winner.streak || 0) + 1; winner.status = 'Challengeable';
+            loser.losses++; loser.streak = 0; loser.status = 'Cooldown';
+            delete db.tickets[ticketId]; saveData();
+            await interaction.reply({ content: `✅ Match recorded. Score: ${score}. ${winner.robloxUsername} (+1 W), ${loser.robloxUsername} (+1 L).` });
+            const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
+        }
+
+        if (commandName === 'voidset') {
+            const ticketId = interaction.options.getString('ticket_id');
+            const ticket = db.tickets[ticketId];
+            if (!ticket) return interaction.reply({ content: '❌ Invalid ticket ID.', ephemeral: true });
+            const dProfile = getProfile(ticket.defenderId); if (dProfile) dProfile.status = 'Challengeable';
+            delete db.tickets[ticketId]; saveData();
+            await interaction.reply({ content: `✅ Set voided.` });
+            const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
+        }
+
+        if (commandName === 'viewmods') {
+            return interaction.reply({ content: `**Current Perms:**\n${db.perms.map(p => `<@${p}>`).join('\n') || 'None'}`, ephemeral: true });
+        }
+
+        if (commandName === 'giveperm') {
+            const target = interaction.options.getUser('user');
+            if (!db.perms.includes(target.id)) { db.perms.push(target.id); saveData(); }
+            return interaction.reply({ content: `✅ Gave Perm to <@${target.id}>.`, ephemeral: true });
+        }
+
+        if (commandName === 'refresh') {
+            await interaction.deferReply({ ephemeral: true });
+            await updateLB();
+            return interaction.editReply('✅ All LB channels refreshed.');
+        }
+
+        if (commandName === 'view') {
+            const list = db.leaderboard.map((pid, i) => !pid ? `#${i + 1}: Vacant` : `#${i + 1}: ${getProfile(pid)?.robloxUsername || 'Unknown'} (ID: ${pid})`).join('\n');
+            return interaction.reply({ content: `**LB Data:**\n${list.slice(0, 1900)}`, ephemeral: true });
+        }
+
+        if (commandName === 'push') {
+            const start = interaction.options.getInteger('start') - 1; const end = interaction.options.getInteger('end') - 1;
+            const filled = db.leaderboard.slice(start, end + 1).filter(id => id !== null);
+            for (let i = start; i <= end; i++) db.leaderboard[i] = null;
+            for (let i = 0; i < filled.length; i++) db.leaderboard[start + i] = filled[i];
+            saveData(); return interaction.reply({ content: `✅ Pushed ${filled.length} player(s).`, ephemeral: true });
+        }
+
+        if (commandName === 'swaprank') {
+            const s1 = interaction.options.getInteger('spot1') - 1; const s2 = interaction.options.getInteger('spot2') - 1;
+            const temp = db.leaderboard[s1]; db.leaderboard[s1] = db.leaderboard[s2]; db.leaderboard[s2] = temp;
+            saveData(); return interaction.reply({ content: `✅ Swapped #${s1 + 1} and #${s2 + 1}.`, ephemeral: true });
+        }
+    }
+
+    // ---------- BUTTONS ----------
+    if (interaction.isButton()) {
+        const { customId, member } = interaction;
+
+        if (customId === 'btn_create') {
+            if (getProfileByDiscord(user.id)) return interaction.reply({ content: `You already have a profile (ID '${getProfileByDiscord(user.id).id}').`, ephemeral: true });
+            const synced = getSyncedRoles(member);
+            if (!synced.stage || !synced.country) return interaction.reply({ content: '❌ Missing required Stage/Country roles.', ephemeral: true });
+            const modal = new ModalBuilder().setCustomId('modal_verify').setTitle('Roblox Verification');
+            const input = new TextInputBuilder().setCustomId('rbx_input').setLabel('Fill in your Roblox Username').setStyle(TextInputStyle.Short).setRequired(true);
+            modal.addComponents(new ActionRowBuilder().addComponents(input));
+            return interaction.showModal(modal);
+        }
+
+        if (customId === 'btn_verify_final') {
+            const pending = db.pendingVerifications?.[user.id];
+            if (!pending) return interaction.reply({ content: '❌ No pending verification found.', ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
+            if (!(await checkRobloxBio(pending.rbxData.id, pending.code))) return interaction.editReply(`❌ Code \`${pending.code}\` not found in bio.`);
+            const newId = db.nextId.toString(); db.nextId++;
+            db.profiles[newId] = { id: newId, discordId: user.id, robloxUsername: pending.rbxData.username, robloxId: pending.rbxData.id, avatarUrl: pending.rbxData.avatar, stage: pending.synced.stage, country: pending.synced.country, wins: 0, losses: 0, streak: 0 };
+            delete db.pendingVerifications[user.id]; saveData();
+            return interaction.editReply({ content: `✅ Verified as **${pending.rbxData.username}**! Profile ID: **#${newId}**.`, components: [] });
+        }
+
+        if (customId === 'btn_update') {
+            const profile = getProfileByDiscord(user.id);
+            if (!profile) return interaction.reply({ content: '❌ Create a profile first.', ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
+            const synced = getSyncedRoles(member);
+            if (!synced.stage || !synced.country) return interaction.editReply('❌ Missing required roles for update.');
+            profile.stage = synced.stage; profile.country = synced.country;
+            let rbxUpdate = false;
+            if (profile.robloxId) {
+                const rbxRes = await fetch(`https://users.roblox.com/v1/users/${profile.robloxId}`); const rbxData = await rbxRes.json();
+                if (rbxData && rbxData.description !== undefined) {
+                    const avatarRes = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${profile.robloxId}&size=420x420&format=Png&isCircular=false`);
+                    profile.avatarUrl = (await avatarRes.json()).data[0]?.imageUrl || profile.avatarUrl; rbxUpdate = true;
+                }
             }
             saveData();
+            return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${profile.country}` });
+        }
+
+        if (customId === 'btn_unverify') {
+            const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('btn_confirm_unverify').setLabel('Yes, Unverify me').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('btn_cancel_unverify').setLabel('Cancel').setStyle(ButtonStyle.Secondary));
+            return interaction.reply({ content: '⚠️ Are you sure? You will lose Roblox data.', components: [row], ephemeral: true });
+        }
+
+        if (customId === 'btn_confirm_unverify') {
+            const profile = getProfileByDiscord(user.id);
+            if (!profile) return interaction.update({ content: '❌ No profile.', components: [] });
+            profile.robloxUsername = 'Unverified'; profile.robloxId = null; profile.avatarUrl = null; saveData();
+            await logAction(guild, user.id, 'Force Unverify', `Unverified Profile #${profile.id}`);
+            return interaction.update({ content: '✅ Unverified. Stats kept.', components: [] });
+        }
+
+        if (customId === 'btn_cancel_unverify') return interaction.update({ content: 'Cancelled.', components: [] });
+
+        if (customId === 'btn_challenge') {
+            const profile = getProfileByDiscord(user.id);
+            if (!profile) return interaction.reply({ content: '❌ Create a profile first.', ephemeral: true });
+            const lbIndex = db.leaderboard.indexOf(profile.id);
             
-            await refreshAllBoards();
-            await updateStatusMessage();
-            return interaction.editReply(`✅ Removed status from <@${r.userId}>.`);
-        }
-        return;
-    }
-
-    // ---------- /giveperm & Access ----------
-    if (sub === 'giveperm') {
-        const target = interaction.options.getUser('user');
-        if (authData.perms.includes(target.id)) return interaction.editReply({ content: `❌ Already has perm.` });
-        authData.perms.push(target.id); saveAuthorizedUsers();
-        return interaction.editReply({ content: `✅ Granted GLOBAL perm.` });
-    }
-
-    if (sub === 'giveaccess' || sub === 'removeaccess') {
-        const target = interaction.options.getUser('user');
-        if (!authData.servers[interaction.guildId]) authData.servers[interaction.guildId] = [];
-        const list = authData.servers[interaction.guildId];
-        if (sub === 'giveaccess') {
-            if (list.includes(target.id)) return interaction.editReply({ content: `❌ Already has access.` });
-            list.push(target.id); saveAuthorizedUsers();
-            return interaction.editReply({ content: `✅ Granted server access.` });
-        } else {
-            if (!list.includes(target.id)) return interaction.editReply({ content: `❌ Doesn't have access.` });
-            authData.servers[interaction.guildId] = list.filter(id => id !== target.id); saveAuthorizedUsers();
-            return interaction.editReply({ content: `✅ Removed server access.` });
-        }
-    }
-
-    // ---------- /anncset ----------
-    if (sub === 'anncset') {
-        const c = interaction.options.getInteger('challenger');
-        const d = interaction.options.getInteger('defender');
-        const region = interaction.options.getString('region');
-        const time = interaction.options.getString('time');
-        const ref = interaction.options.getUser('ref');
-
-        if (c <= d) return interaction.editReply('❌ Challenger must be a lower spot (higher number).');
-        
-        const cData = masterData.ranks[c - 1];
-        const dData = masterData.ranks[d - 1];
-        
-        const cUser = cData.userId;
-        const dUser = dData.userId;
-        if (!cUser || !dUser) return interaction.editReply('❌ Both slots must have players.');
-
-        if (cData.status === 'Cooldown' || cData.status === 'LOA') 
-            return interaction.editReply('❌ You cannot challenge while on Cooldown or LOA.');
-        if (dData.status === 'LOA') return interaction.editReply('❌ Defender is on LOA.');
-        if (dData.status === 'Being Challenged') return interaction.editReply('❌ Defender is already being challenged.');
-
-        const setId = `${c}-vs-${d}`;
-        activeSets[setId] = {
-            challengerSlot: c, defenderSlot: d,
-            challengerUser: cUser, defenderUser: dUser,
-            region, time, ref: ref.id, timestamp: Date.now()
-        };
-        saveConfig();
-
-        dData.status = 'Being Challenged';
-        saveData();
-        await refreshAllBoards();
-        await updateStatusMessage();
-
-        try {
-            const annCh = await client.channels.fetch(ANNOUNCE_CHANNEL);
-            await annCh.send(`# <@${cUser}> #${c} vs <@${dUser}> #${d}\n- region : ${region}\n- time : ${time}\n- ref : <@${ref.id}>`);
-        } catch (err) { console.error('Announce failed:', err); }
-
-        return interaction.editReply(`✅ Set announced! ID: \`${setId}\``);
-    }
-
-    // ---------- /setloa ----------
-    if (sub === 'setloa') {
-        const rank = interaction.options.getInteger('rank');
-        const timeStr = interaction.options.getString('time');
-        
-        const ms = parseTime(timeStr);
-        if (!ms) return interaction.editReply('❌ Invalid time.');
-
-        const r = masterData.ranks[rank - 1];
-        if (!r.userId) return interaction.editReply('❌ That slot is empty.');
-
-        r.status = 'LOA';
-        r.loaExpiresAt = Date.now() + ms;
-        saveData();
-        await refreshAllBoards();
-        await updateStatusMessage();
-
-        return interaction.editReply(`✅ <@${r.userId}> set to LOA for ${timeStr}.`);
-    }
-
-    // ---------- /postset ----------
-    if (sub === 'postset') {
-        const setId = interaction.options.getString('set_id');
-        const activeSet = activeSets[setId];
-        if (!activeSet) return interaction.editReply('❌ Invalid or expired set ID.');
-
-        const p1 = activeSet.challengerSlot - 1;
-        const p2 = activeSet.defenderSlot - 1;
-        const w = interaction.options.getInteger('winner') - 1;
-        const score = interaction.options.getString('score');
-        const shouldPost = interaction.options.getBoolean('post');
-
-        if (w !== p1 && w !== p2) return interaction.editReply('❌ Winner must be either the challenger or defender.');
-
-        const loser = (w === p1) ? p2 : p1;
-        const winnerUserBefore = masterData.ranks[w].userId;
-
-        if (w > loser) {
-            const temp = masterData.ranks[w];
-            masterData.ranks[w] = masterData.ranks[loser];
-            masterData.ranks[loser] = temp;
-        }
-
-        const wIdx = (w > loser) ? loser : w;
-        const lIdx = (w > loser) ? w : loser;
-
-        const wr = masterData.ranks[wIdx] || {};
-        const lr = masterData.ranks[lIdx] || {};
-
-        wr.wins = String((parseInt(wr.wins) || 0) + 1);
-        wr.status = 'Challengeable';
-        wr.loaExpiresAt = null;
-        wr.cdExpiresAt = null;
-
-        lr.losses = String((parseInt(lr.losses) || 0) + 1);
-        lr.status = 'Cooldown';
-        lr.cdExpiresAt = Date.now() + (3 * 86400000);
-        lr.loaExpiresAt = null;
-
-        masterData.ranks[wIdx] = wr;
-        masterData.ranks[lIdx] = lr;
-
-        delete activeSets[setId];
-        saveConfig();
-        saveData();
-        await refreshAllBoards();
-        await updateStatusMessage();
-
-        if (shouldPost) {
-            const lines = [];
-            lines.push(`## **<@${activeSet.challengerUser}> (#${activeSet.challengerSlot}) vs <@${activeSet.defenderUser}> (#${activeSet.defenderSlot})**`);
-            lines.push(`* **Score: ${score} to <@${winnerUserBefore}>**`);
-
-            const r1 = interaction.options.getString('region1');
-            if (r1) {
-                const rs1 = interaction.options.getString('regionscore1') || 'null';
-                const rw1u = interaction.options.getUser('regionwinner1');
-                lines.push(` ${r1}: ${rs1} to ${rw1u ? `<@${rw1u.id}>` : 'null'}`);
-            }
-            const r2 = interaction.options.getString('region2');
-            if (r2) {
-                const rs2 = interaction.options.getString('regionscore2') || 'null';
-                const rw2u = interaction.options.getUser('regionwinner2');
-                lines.push(` ${r2} : ${rs2} to ${rw2u ? `<@${rw2u.id}>` : 'null'}`);
-            }
-            const r3 = interaction.options.getString('region3');
-            if (r3) {
-                const rs3 = interaction.options.getString('regionscore3') || 'null';
-                const rw3u = interaction.options.getUser('regionwinner3');
-                lines.push(` ${r3} : ${rs3} to ${rw3u ? `<@${rw3u.id}>` : 'null'}`);
+            if (lbIndex === -1) {
+                let canClaim = false, rangeStr = '';
+                const s = profile.stage || '';
+                const isStage0 = s.startsWith('Stage 0'), isStage1H = s.startsWith('Stage 1 High'), isStage1M = s.startsWith('Stage 1 Mid'), isStage1L = s.startsWith('Stage 1 Low'), isStage2H = s.startsWith('Stage 2 High');
+                
+                let openSpot = -1;
+                if (isStage0 || isStage1H || isStage1M) openSpot = db.leaderboard.findIndex((id, idx) => idx >= 0 && idx <= 9 && id === null);
+                else if (isStage1L) openSpot = db.leaderboard.findIndex((id, idx) => idx >= 10 && idx <= 29 && id === null);
+                else if (isStage2H) openSpot = db.leaderboard.findIndex((id, idx) => idx >= 30 && idx <= 49 && id === null);
+                
+                if (openSpot !== -1) { db.leaderboard[openSpot] = profile.id; saveData(); return interaction.reply({ content: `✅ Claimed vacancy at #${openSpot + 1}!`, ephemeral: true }); }
+                return interaction.reply({ content: '❌ Not eligible for vacancy or range full.', ephemeral: true });
             }
 
-            const note = interaction.options.getString('note');
-            if (activeSet.ref) lines.push(`* Referee: <@${activeSet.ref}>`);
-            if (note) lines.push(`* Note: ${note}`);
-
-            try {
-                const target = await client.channels.fetch(POSTSET_CHANNEL);
-                await target.send(lines.join('\n'));
-            } catch (err) { console.error('Failed to send to postset channel:', err); }
+            const spot = lbIndex + 1;
+            let range = spot <= 10 ? 1 : (spot <= 30 ? 2 : 3);
+            const options = [];
+            for (let i = 1; i <= range; i++) {
+                const targetSpot = spot - i;
+                if (targetSpot < 1) break;
+                if (spot <= 10 && targetSpot > 10) continue;
+                if (spot > 10 && spot <= 30 && (targetSpot > 30 || targetSpot <= 10)) continue;
+                if (spot > 30 && targetSpot <= 30) continue;
+                const targetId = db.leaderboard[targetSpot - 1];
+                if (targetId) { const tp = getProfile(targetId); if (tp) options.push({ label: `#${targetSpot} ${tp.robloxUsername}`, value: targetId }); }
+            }
+            if (options.length === 0) return interaction.reply({ content: '❌ No valid targets in range.', ephemeral: true });
+            const select = new StringSelectMenuBuilder().setCustomId('select_challenge').setPlaceholder('Select who to challenge...').addOptions(options);
+            return interaction.reply({ content: `You are **#${spot}**, you can challenge:`, components: [new ActionRowBuilder().addComponents(select)], ephemeral: true });
         }
 
-        return interaction.editReply(`✅ Match recorded. Rank #${wIdx + 1} is the winner.`);
+        if (customId.startsWith('btn_del_ticket_')) {
+            const targetId = customId.split('_')[3];
+            if (!isRef) return interaction.reply({ content: '❌ Refs only.', ephemeral: true });
+            const modal = new ModalBuilder().setCustomId(`modal_del_${targetId}`).setTitle('Delete Ticket Reason');
+            const input = new TextInputBuilder().setCustomId('reason').setLabel('Reason').setStyle(TextInputStyle.Paragraph).setRequired(true);
+            modal.addComponents(new ActionRowBuilder().addComponents(input));
+            return interaction.showModal(modal);
+        }
     }
 
-    // ---------- /masteredit ----------
-    if (sub === 'masteredit') {
-        const rank = interaction.options.getInteger('rank') - 1;
-        const current = masterData.ranks[rank];
-        const u = interaction.options.getUser('user'); if (u) current.userId = u.id;
-        const r = interaction.options.getString('roblox_username'); if (r !== null) current.robloxUsername = r;
-        const s = interaction.options.getString('stage'); if (s !== null) current.stageText = s;
-        const rg = interaction.options.getString('region'); if (rg !== null) current.region = rg;
-        const c = interaction.options.getString('country'); if (c !== null) current.country = c;
-        const st = interaction.options.getString('status'); if (st !== null) current.status = st;
-        const w = interaction.options.getString('wins'); if (w !== null) current.wins = w;
-        const l = interaction.options.getString('losses'); if (l !== null) current.losses = l;
-        const img = interaction.options.getString('image_url'); if (img !== null) current.imageURL = img;
-        const att = interaction.options.getAttachment('image_file');
-        if (att) {
-            const perm = await storeImagePermanently(att);
-            if (perm) current.imageURL = perm;
+    // ---------- MODALS ----------
+    if (interaction.isModalSubmit()) {
+        const { customId, member, channel } = interaction;
+
+        if (customId === 'modal_confirm_create') {
+            if (interaction.fields.getTextInputValue('confirm_code') !== pendingCreate[user.id]) return interaction.reply({ content: '❌ Incorrect code.', ephemeral: true });
+            delete pendingCreate[user.id]; db.leaderboard = Array(50).fill(null); saveData();
+            return interaction.reply({ content: '✅ Leaderboard wiped.', ephemeral: true });
         }
-        masterData.ranks[rank] = current;
-        saveData();
-        await refreshAllBoards();
-        return interaction.editReply({ content: `✅ Master edited rank #${rank + 1}.` });
+
+        if (customId === 'modal_verify') {
+            const rbxName = interaction.fields.getTextInputValue('rbx_input');
+            await interaction.deferReply({ ephemeral: true });
+            const rbxData = await fetchRobloxData(rbxName);
+            if (!rbxData) return interaction.editReply('❌ Roblox user not found.');
+            const code = generateCode(); db.pendingVerifications[user.id] = { code, rbxData, synced: getSyncedRoles(member) }; saveData();
+            const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('btn_verify_final').setLabel('Verify Now').setStyle(ButtonStyle.Success));
+            return interaction.editReply({ content: `🔑 Put this in your Roblox Bio: **${code}**\nClick below to finish.`, components: [row] });
+        }
+
+        if (customId.startsWith('modal_del_')) {
+            const targetId = customId.split('_')[2];
+            await interaction.reply({ content: `Deleting ticket...`, ephemeral: true });
+            await logAction(guild, user.id, 'Delete Ticket', `Channel: ${channel.name} | Reason: ${interaction.fields.getTextInputValue('reason')}`);
+            const ticket = db.tickets[targetId];
+            if (ticket) { const d = getProfile(ticket.defenderId); if (d) d.status = 'Challengeable'; delete db.tickets[targetId]; saveData(); }
+            await channel.delete().catch(() => {});
+        }
     }
 
-    // ---------- /setrank ----------
-    if (sub === 'setrank') {
-        const rank = interaction.options.getInteger('rank') - 1;
-        const u = interaction.options.getUser('user');
-        const r = interaction.options.getString('roblox_username');
-        const s = interaction.options.getString('stage');
-        const rg = interaction.options.getString('region');
-        const c = interaction.options.getString('country');
-        let img = interaction.options.getString('image_url');
-        const att = interaction.options.getAttachment('image_file');
-        if (att) {
-            if (!att.contentType?.startsWith('image/')) return interaction.editReply({ content: '❌ Must be image.' });
-            const perm = await storeImagePermanently(att);
-            if (perm) img = perm;
-        }
+    // ---------- SELECT MENUS ----------
+    if (interaction.isStringSelectMenu() && interaction.customId === 'select_challenge') {
+        const targetId = interaction.values[0];
+        const challengerProfile = getProfileByDiscord(user.id); const targetProfile = getProfile(targetId);
+        const cSpot = db.leaderboard.indexOf(challengerProfile.id) + 1; const dSpot = db.leaderboard.indexOf(targetId) + 1;
+        await interaction.deferReply({ ephemeral: true });
         
-        masterData.ranks[rank] = {
-            ...masterData.ranks[rank],
-            userId: u.id, robloxUsername: r, stageText: s, region: rg, country: c,
-            status: masterData.ranks[rank].status || 'Challengeable',
-            wins: masterData.ranks[rank].wins || '0',
-            losses: masterData.ranks[rank].losses || '0',
-            imageURL: img !== null && img !== undefined ? img : masterData.ranks[rank].imageURL
-        };
-        saveData(); await refreshAllBoards();
-        return interaction.editReply({ content: `✅ Rank #${rank + 1} set.` });
-    }
+        const channelName = `${challengerProfile.robloxUsername}-${cSpot}-${targetProfile.robloxUsername}-${dSpot}`.toLowerCase().replace(/[^a-z0-9-]/g, '');
+        const ticketCh = await guild.channels.create({
+            name: channelName, parent: CONFIG.TICKET_CATEGORY,
+            permissionOverwrites: [
+                { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+                { id: challengerProfile.discordId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+                { id: targetProfile.discordId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+                { id: CONFIG.REF_ROLE, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+                { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }
+            ]
+        });
 
-    // ---------- /editrank ----------
-    if (sub === 'editrank') {
-        const rank = interaction.options.getInteger('rank') - 1;
-        const current = masterData.ranks[rank];
-        const u = interaction.options.getUser('user'); if (u) current.userId = u.id;
-        const r = interaction.options.getString('roblox_username'); if (r !== null) current.robloxUsername = r;
-        const s = interaction.options.getString('stage'); if (s !== null) current.stageText = s;
-        const rg = interaction.options.getString('region'); if (rg !== null) current.region = rg;
-        const c = interaction.options.getString('country'); if (c !== null) current.country = c;
-        const img = interaction.options.getString('image_url'); if (img !== null) current.imageURL = img;
-        const att = interaction.options.getAttachment('image_file');
-        if (att) {
-            if (!att.contentType?.startsWith('image/')) return interaction.editReply({ content: '❌ Must be image.' });
-            const perm = await storeImagePermanently(att);
-            if (perm) current.imageURL = perm;
-        }
-        masterData.ranks[rank] = current;
-        saveData(); await refreshAllBoards();
-        return interaction.editReply({ content: `✅ Rank #${rank + 1} edited.` });
-    }
+        db.tickets[ticketCh.id] = { challengerId: challengerProfile.id, defenderId: targetId };
+        targetProfile.status = 'Being Challenged'; saveData();
 
-    // ---------- /push ----------
-    if (sub === 'push') {
-        const start = interaction.options.getInteger('start') - 1;
-        const end = interaction.options.getInteger('end') - 1;
-        
-        const filled = [];
-        for (let i = start; i <= end; i++) {
-            const r = masterData.ranks[i];
-            if (r.userId || r.robloxUsername) filled.push(r);
-        }
-        for (let i = start; i <= end; i++) masterData.ranks[i] = emptyRank();
-        for (let i = 0; i < filled.length; i++) masterData.ranks[start + i] = filled[i];
-        
-        const newActiveSets = {};
-        for (const oldSetId in activeSets) {
-            const s = activeSets[oldSetId];
-            const cNewIdx = masterData.ranks.findIndex(r => r.userId === s.challengerUser);
-            const dNewIdx = masterData.ranks.findIndex(r => r.userId === s.defenderUser);
-
-            if (cNewIdx === -1 || dNewIdx === -1) continue;
-
-            const cNewSlot = cNewIdx + 1;
-            const dNewSlot = dNewIdx + 1;
-            const newSetId = `${cNewSlot}-vs-${dNewSlot}`;
-            
-            s.challengerSlot = cNewSlot;
-            s.defenderSlot = dNewSlot;
-            newActiveSets[newSetId] = s;
-        }
-        activeSets = newActiveSets;
-        saveConfig();
-
-        saveData(); await refreshAllBoards(); await updateStatusMessage();
-        return interaction.editReply(`✅ Pushed ${filled.length} player(s) upward. Sets updated.`);
-    }
-
-    // ---------- /swaprank ----------
-    if (sub === 'swaprank') {
-        const r1 = interaction.options.getInteger('rank1') - 1;
-        const r2 = interaction.options.getInteger('rank2') - 1;
-        
-        const temp = masterData.ranks[r1];
-        masterData.ranks[r1] = masterData.ranks[r2];
-        masterData.ranks[r2] = temp;
-
-        const r1Slot = r1 + 1;
-        const r2Slot = r2 + 1;
-        const newActiveSets = {};
-        for (const oldSetId in activeSets) {
-            const s = activeSets[oldSetId];
-            
-            if (s.challengerSlot === r1Slot) s.challengerSlot = r2Slot;
-            else if (s.challengerSlot === r2Slot) s.challengerSlot = r1Slot;
-
-            if (s.defenderSlot === r1Slot) s.defenderSlot = r2Slot;
-            else if (s.defenderSlot === r2Slot) s.defenderSlot = r1Slot;
-
-            const newSetId = `${s.challengerSlot}-vs-${s.defenderSlot}`;
-            newActiveSets[newSetId] = s;
-        }
-        activeSets = newActiveSets;
-        saveConfig();
-
-        saveData(); await refreshAllBoards(); await updateStatusMessage();
-        return interaction.editReply({ content: `✅ Swapped #${r1Slot} and #${r2Slot}. Sets updated.` });
-    }
-
-    if (sub === 'resetrank') {
-        const rank = interaction.options.getInteger('rank') - 1;
-        masterData.ranks[rank] = emptyRank();
-        saveData(); await refreshAllBoards();
-        return interaction.editReply({ content: `✅ Cleared #${rank + 1}.` });
-    }
-
-    if (sub === 'refresh') {
-        await refreshAllBoards();
-        return interaction.editReply({ content: `✅ All 7 boards refreshed.` });
-    }
-    
-    if (sub === 'view') {
-        const lines = masterData.ranks.map((r, i) => {
-            const actual = i + 1;
-            if (!r.userId && !r.robloxUsername) return `#${actual}: Vacant`;
-            return `#${actual}: ${r.robloxUsername || 'null'} | ${r.status || 'null'} | W/L: ${r.wins || 'null'}/${r.losses || 'null'}`;
-        }).join('\n');
-        await interaction.editReply(`**Leaderboard (1-70):**\n${lines.slice(0, 1900)}`); 
+        const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`btn_del_ticket_${ticketCh.id}`).setLabel('DELETE').setStyle(ButtonStyle.Danger));
+        await ticketCh.send({ content: `<@${targetProfile.discordId}> Your spot #${dSpot}\nID: ${targetProfile.id}\n\nis being challenged by <@${challengerProfile.discordId}> : (#${cSpot})\nChallenger ID: ${challengerProfile.id}\n\nDiscuss time below\n||<@&${CONFIG.REF_ROLE}>||`, components: [row] });
+        return interaction.editReply(`✅ Ticket created: <#${ticketCh.id}>`);
     }
 });
 
