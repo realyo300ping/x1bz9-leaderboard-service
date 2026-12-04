@@ -263,6 +263,8 @@ const commands = [
         .addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true))
         .addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
     new SlashCommandBuilder().setName('giveperm').setDescription('(Owner) Grant perm access')
+    new SlashCommandBuilder().setName('removeperm').setDescription('(Owner) Remove perm access')
+        .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
         .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
     new SlashCommandBuilder().setName('viewmods').setDescription('(Owner) View all perms'),
     new SlashCommandBuilder().setName('view').setDescription('View LB data'),
@@ -504,6 +506,16 @@ client.on('interactionCreate', async interaction => {
             return interaction.reply({ content: `✅ Gave Perm to <@${target.id}>.`, ephemeral: true });
         }
 
+        if (commandName === 'removeperm') {
+            const target = interaction.options.getUser('user');
+            if (db.perms.includes(target.id)) {
+                db.perms = db.perms.filter(id => id !== target.id);
+                saveData();
+                return interaction.reply({ content: `✅ Removed Perm from <@${target.id}>.`, ephemeral: true });
+            }
+            return interaction.reply({ content: `❌ <@${target.id}> does not have Perm.`, ephemeral: true });
+        }
+		
         if (commandName === 'refresh') {
             await interaction.deferReply({ ephemeral: true });
             await updateLB();
