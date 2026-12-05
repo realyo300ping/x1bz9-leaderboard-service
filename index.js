@@ -5,6 +5,8 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, 
     ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits 
 } = require('discord.js');
+const fs = require('fs');
+
 if (!fs.existsSync('./data')) fs.mkdirSync('./data', { recursive: true });
 
 // ---------- Health Check Server for Render ----------
