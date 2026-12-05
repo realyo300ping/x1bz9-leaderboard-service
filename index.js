@@ -56,6 +56,26 @@ const CONFIG = {
     ]
 };
 
+// ---------- Country Flag Emoji Mapper ----------
+const COUNTRY_FLAGS = {
+    "Korea": "🇰🇷",
+    "China": "🇨🇳",
+    "Taiwan": "🇹🇼",
+    "Japan": "🇯🇵",
+    "Philippines": "🇵🇭",
+    "Indonesia": "🇮🇩",
+    "Vietnam": "🇻🇳",
+    "Thailand": "🇹🇭",
+    "Singapore": "🇸🇬",
+    "Russia": "🇷🇺"
+};
+
+function formatCountry(countryName) {
+    if (!countryName) return 'Unknown';
+    const flag = COUNTRY_FLAGS[countryName] || '';
+    return flag ? `${flag} ${countryName}` : countryName;
+}
+
 // ---------- Data Management ----------
 const DATA_FILE = './data/data.json';
 let db = { profiles: {}, leaderboard: [], tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
@@ -324,8 +344,9 @@ function generateProfileEmbed(profile, member) {
     const rankStr = lbIndex !== -1 ? `#${lbIndex + 1}` : 'Not on leaderboard';
     const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
     const joinedTs = member ? Math.floor(member.joinedTimestamp / 1000) : Math.floor(Date.now() / 1000);
+    const countryDisplay = formatCountry(profile.country);
 
-    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
+    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Country**: ${countryDisplay}\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
     if (profile.avatarUrl) embed.setThumbnail(profile.avatarUrl);
     return embed;
 }
@@ -351,9 +372,8 @@ async function updateLB() {
             const spot = i * 10 + j;
             const pid = db.leaderboard[spot];
             const profile = pid ? getProfile(pid) : null;
-            const embed = new EmbedBuilder()
-                .setColor(profile ? '#000000' : '#606060')
-                .setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+            
+            const embed = new EmbedBuilder();
 
             if (hasGradient) {
                 embed.setImage('attachment://gradient.png');
@@ -361,7 +381,11 @@ async function updateLB() {
 
             if (profile) {
                 const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
-                embed.setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${profile.country}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
+                const countryDisplay = formatCountry(profile.country);
+
+                embed.setColor('#000000')
+                    .setTitle(`Rank #${spot + 1} - ${profile.robloxUsername}`)
+                    .setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${countryDisplay}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
 
                 if (profile.avatarUrl) {
                     embed.setThumbnail(profile.avatarUrl);
@@ -371,7 +395,10 @@ async function updateLB() {
                     embed.setThumbnail(questionMarkURL);
                 }
             } else {
-                embed.setThumbnail(questionMarkURL);
+                embed.setColor('#606060')
+                    .setTitle(`Rank #${spot + 1} - Vacant`)
+                    .setDescription(`*Vacant Slot*`)
+                    .setThumbnail(questionMarkURL);
             }
 
             embeds.push(embed);
@@ -631,7 +658,7 @@ client.on('interactionCreate', async interaction => {
                 }
             }
             saveData();
-            return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${profile.country}` });
+            return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${formatCountry(profile.country)}` });
         }
 
         if (customId === 'btn_unverify') {
