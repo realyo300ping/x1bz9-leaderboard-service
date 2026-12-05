@@ -788,4 +788,9 @@ client.on('interactionCreate', async interaction => {
     }
 });
 
+// Prevent unhandled promise rejections (like expired Discord interactions) from crashing the bot
+process.on('unhandledRejection', error => {
+    console.error('Unhandled promise rejection:', error);
+});
+
 client.login(process.env.TOKEN);
