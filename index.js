@@ -5,7 +5,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, 
     ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits 
 } = require('discord.js');
-const fs = require('fs');
+if (!fs.existsSync('./data')) fs.mkdirSync('./data', { recursive: true });
 
 // ---------- Health Check Server for Render ----------
 const server = http.createServer((req, res) => {
@@ -55,7 +55,7 @@ const CONFIG = {
 };
 
 // ---------- Data Management ----------
-const DATA_FILE = './data.json';
+const DATA_FILE = './data/data.json';
 let db = { profiles: {}, leaderboard: [], tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
 
 function loadData() {
