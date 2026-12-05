@@ -56,26 +56,6 @@ const CONFIG = {
     ]
 };
 
-// ---------- Country Flag Emoji Mapper ----------
-const COUNTRY_FLAGS = {
-    "Korea": "🇰🇷",
-    "China": "🇨🇳",
-    "Taiwan": "🇹🇼",
-    "Japan": "🇯🇵",
-    "Philippines": "🇵🇭",
-    "Indonesia": "🇮🇩",
-    "Vietnam": "🇻🇳",
-    "Thailand": "🇹🇭",
-    "Singapore": "🇸🇬",
-    "Russia": "🇷🇺"
-};
-
-function formatCountry(countryName) {
-    if (!countryName) return 'Unknown';
-    const flag = COUNTRY_FLAGS[countryName] || '';
-    return flag ? `${flag} ${countryName}` : countryName;
-}
-
 // ---------- Data Management ----------
 const DATA_FILE = './data/data.json';
 let db = { profiles: {}, leaderboard: [], tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
@@ -103,6 +83,24 @@ if (!db.leaderboard || db.leaderboard.length !== 50) {
 // ---------- Basic Helpers ----------
 const getProfile = (id) => db.profiles[id] || null;
 const getProfileByDiscord = (discordId) => Object.values(db.profiles).find(p => p.discordId === discordId);
+
+// ---------- Country Flag Emoji Mapper ----------
+function getCountryFlag(countryName) {
+    if (!countryName) return '-';
+    const flags = {
+        "Korea": "🇰🇷",
+        "China": "🇨🇳",
+        "Taiwan": "🇹🇼",
+        "Japan": "🇯🇵",
+        "Philippines": "🇵🇭",
+        "Indonesia": "🇮🇩",
+        "Vietnam": "🇻🇳",
+        "Thailand": "🇹🇭",
+        "Singapore": "🇸🇬",
+        "Russia": "🇷🇺"
+    };
+    return flags[countryName] || countryName;
+}
 
 // ---------- Role Syncing Logic ----------
 function getSyncedRoles(member) {
@@ -344,9 +342,9 @@ function generateProfileEmbed(profile, member) {
     const rankStr = lbIndex !== -1 ? `#${lbIndex + 1}` : 'Not on leaderboard';
     const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
     const joinedTs = member ? Math.floor(member.joinedTimestamp / 1000) : Math.floor(Date.now() / 1000);
-    const countryDisplay = formatCountry(profile.country);
+    const flagEmoji = getCountryFlag(profile.country);
 
-    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Country**: ${countryDisplay}\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
+    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Country**: ${flagEmoji}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
     if (profile.avatarUrl) embed.setThumbnail(profile.avatarUrl);
     return embed;
 }
@@ -354,7 +352,7 @@ function generateProfileEmbed(profile, member) {
 // ---------- Leaderboard Display Logic ----------
 async function updateLB() {
     const questionMarkURL = 'https://raw.githubusercontent.com/twitter/twemoji/master/assets/72x72/2753.png';
-    const hasGradient = fs.existsSync('./gradient.png');
+    const gradientLineURL = 'https://cdn.discordapp.com/attachments/1327188364885102594/1443075988580995203/fixedbulletlines.gif?ex=6b157a7e&is=6b1428fe&hm=0461bc6a34da88f783cce4325e2f57b0c958d2d991db451863e9437423e13a76&';
 
     for (let i = 0; i < 5; i++) {
         const chId = CONFIG.LB_CHANNELS[i];
@@ -373,19 +371,25 @@ async function updateLB() {
             const pid = db.leaderboard[spot];
             const profile = pid ? getProfile(pid) : null;
             
-            const embed = new EmbedBuilder();
-
-            if (hasGradient) {
-                embed.setImage('attachment://gradient.png');
-            }
+            const embed = new EmbedBuilder()
+                .setImage(gradientLineURL);
 
             if (profile) {
                 const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
-                const countryDisplay = formatCountry(profile.country);
-
-                embed.setColor('#000000')
+                const flagEmoji = getCountryFlag(profile.country);
+                
+                embed
+                    .setColor('#000000')
                     .setTitle(`Rank #${spot + 1} - ${profile.robloxUsername}`)
-                    .setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${countryDisplay}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
+                    .setDescription(
+                        `**ID**: ${profile.id}\n` +
+                        `| <@${profile.discordId}> |\n` +
+                        `Region: **Tokyo**\n` +
+                        `Country: ${flagEmoji}\n` +
+                        `Stage: **${profile.stage}**\n` +
+                        `-# Status: ${profile.status || 'Challengeable'}\n` +
+                        `-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`
+                    );
 
                 if (profile.avatarUrl) {
                     embed.setThumbnail(profile.avatarUrl);
@@ -395,17 +399,21 @@ async function updateLB() {
                     embed.setThumbnail(questionMarkURL);
                 }
             } else {
-                embed.setColor('#606060')
+                embed
+                    .setColor('#606060')
                     .setTitle(`Rank #${spot + 1} - Vacant`)
-                    .setDescription(`*Vacant Slot*`)
+                    .setDescription(
+                        `| Vacant |\n` +
+                        `Region: -\n` +
+                        `Country: -\n` +
+                        `Stage: -`
+                    )
                     .setThumbnail(questionMarkURL);
             }
 
             embeds.push(embed);
         }
-
-        const payload = hasGradient ? { embeds, files: ['./gradient.png'] } : { embeds };
-        await ch.send(payload).catch(err => console.error(`Failed to send LB in ${chId}:`, err));
+        await ch.send({ embeds }).catch(() => {});
     }
 }
 
@@ -658,7 +666,7 @@ client.on('interactionCreate', async interaction => {
                 }
             }
             saveData();
-            return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${formatCountry(profile.country)}` });
+            return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${profile.country}` });
         }
 
         if (customId === 'btn_unverify') {
