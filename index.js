@@ -332,6 +332,9 @@ function generateProfileEmbed(profile, member) {
 
 // ---------- Leaderboard Display Logic ----------
 async function updateLB() {
+    const questionMarkURL = 'https://raw.githubusercontent.com/twitter/twemoji/master/assets/72x72/2753.png';
+    const hasGradient = fs.existsSync('./gradient.png');
+
     for (let i = 0; i < 5; i++) {
         const chId = CONFIG.LB_CHANNELS[i];
         const ch = await client.channels.fetch(chId).catch(() => null);
@@ -348,14 +351,34 @@ async function updateLB() {
             const spot = i * 10 + j;
             const pid = db.leaderboard[spot];
             const profile = pid ? getProfile(pid) : null;
-            const embed = new EmbedBuilder().setColor(profile ? '#000000' : '#606060').setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+            const embed = new EmbedBuilder()
+                .setColor(profile ? '#000000' : '#606060')
+                .setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+
+            if (hasGradient) {
+                embed.setImage('attachment://gradient.png');
+            }
+
             if (profile) {
                 const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
                 embed.setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${profile.country}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
+
+                if (profile.avatarUrl) {
+                    embed.setThumbnail(profile.avatarUrl);
+                } else if (profile.robloxId) {
+                    embed.setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${profile.robloxId}&width=420&height=420&format=png`);
+                } else {
+                    embed.setThumbnail(questionMarkURL);
+                }
+            } else {
+                embed.setThumbnail(questionMarkURL);
             }
+
             embeds.push(embed);
         }
-        await ch.send({ embeds }).catch(() => {});
+
+        const payload = hasGradient ? { embeds, files: ['./gradient.png'] } : { embeds };
+        await ch.send(payload).catch(err => console.error(`Failed to send LB in ${chId}:`, err));
     }
 }
 
