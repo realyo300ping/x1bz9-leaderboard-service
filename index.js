@@ -291,7 +291,7 @@ client.once('ready', async () => {
     if (ch) {
         const msgs = await ch.messages.fetch({ limit: 10 });
         if (!msgs.some(m => m.author.id === client.user.id)) {
-            const embed = new EmbedBuilder().setColor('#2F3136').setTitle('Challenge Tickets').setDescription(`**Challenge**: challenge a player above you on the leaderboard.\n**Create**: make your profile (one profile works in every server).\n**Update**: sync your profile with your current roles.\n\n**Challenge Range**:\n31-50 = 3 range\n11-30 = 2 range\n1-10 = 1 range\n\n**Rank Requirements**:\ntop 31-50 lb = 2 high+\ntop 11-30 lb = 1 low+\ntop 1-10 lb = 1 mid+`);
+            const embed = new EmbedBuilder().setColor('#2F3136').setTitle('Challenge Tickets').setDescription(`**Challenge**: challenge a player above you on the leaderboard.\n**Create**: make your profile (one profile works in every server).\n**Update**: sync your profile with your current roles.\n**Force Unverify**: unverify your roblox account from the bot (your profile's status are still kept)\n\n**Challenge Range**:\n1-10 = 1 range\n11-30 = 2 range\n31-50 = 3 range\n\n**Rank Requirements**:\ntop 1-10 lb = 1 mid+ / supervised 1 low\ntop 11-30 lb = 1 low+\ntop 31-50 lb = 2 high+`)
             const row = new ActionRowBuilder().addComponents(
                 new ButtonBuilder().setCustomId('btn_challenge').setLabel('Challenge').setStyle(ButtonStyle.Primary),
                 new ButtonBuilder().setCustomId('btn_create').setLabel('Create').setStyle(ButtonStyle.Success),
@@ -330,6 +330,8 @@ function generateProfileEmbed(profile, member) {
 
 // ---------- Leaderboard Display Logic ----------
 async function updateLB() {
+    const gradientLineURL = 'https://cdn.discordapp.com/attachments/1327188364885102594/1443075988580995203/fixedbulletlines.gif?ex=6b157a7e&is=6b1428fe&hm=0461bc6a34da88f783cce4325e2f57b0c958d2d991db451863e9437423e13a76&';
+
     for (let i = 0; i < 5; i++) {
         const chId = CONFIG.LB_CHANNELS[i];
         const ch = await client.channels.fetch(chId).catch(() => null);
@@ -341,10 +343,17 @@ async function updateLB() {
             const pid = db.leaderboard[spot];
             const profile = pid ? getProfile(pid) : null;
             
-            const embed = new EmbedBuilder().setColor(profile ? '#000000' : '#606060').setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+            const embed = new EmbedBuilder()
+                .setColor(profile ? '#000000' : '#606060')
+                .setImage(gradientLineURL)
+                .setTitle(`Rank #${spot + 1} - ${profile ? profile.robloxUsername : 'Vacant'}`);
+                
             if (profile) {
                 const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
                 embed.setDescription(`**ID**: ${profile.id}\n| <@${profile.discordId}> |\nRegion: **Tokyo**\nCountry: ${profile.country}\nStage: **${profile.stage}**\n-# Status: ${profile.status || 'Challengeable'}\n-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`);
+                if (profile.avatarUrl) embed.setThumbnail(profile.avatarUrl);
+            } else {
+                embed.setDescription(`| Vacant |\nRegion: Tokyo\nCountry: Vacant\nStage: Vacant`);
             }
             embeds.push(embed);
         }
@@ -405,21 +414,22 @@ client.on('interactionCreate', async interaction => {
         }
 
         if (commandName === 'profile') {
+            await interaction.deferReply(); 
             const idOpt = interaction.options.getInteger('id');
             const userOpt = interaction.options.getUser('user');
             let targetProfile = null;
             if (idOpt) {
                 targetProfile = getProfile(idOpt.toString());
-                if (!targetProfile) return interaction.reply({ content: `❌ Profile ID ${idOpt} does not exist.`, ephemeral: true });
+                if (!targetProfile) return interaction.editReply({ content: `❌ Profile ID ${idOpt} does not exist.` });
             } else if (userOpt) {
                 targetProfile = getProfileByDiscord(userOpt.id);
-                if (!targetProfile) return interaction.reply({ content: `❌ <@${userOpt.id}> does not have a profile.`, ephemeral: true });
+                if (!targetProfile) return interaction.editReply({ content: `❌ <@${userOpt.id}> does not have a profile.` });
             } else {
                 targetProfile = getProfileByDiscord(user.id);
-                if (!targetProfile) return interaction.reply({ content: `❌ You do not have a profile.`, ephemeral: true });
+                if (!targetProfile) return interaction.editReply({ content: `❌ You do not have a profile.` });
             }
             const targetMember = await interaction.guild.members.fetch(targetProfile.discordId).catch(() => null);
-            return interaction.reply({ embeds: [generateProfileEmbed(targetProfile, targetMember)] });
+            return interaction.editReply({ embeds: [generateProfileEmbed(targetProfile, targetMember)] });
         }
 
         if (commandName === 'createprofile') {
