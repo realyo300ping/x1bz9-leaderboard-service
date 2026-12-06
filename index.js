@@ -103,6 +103,41 @@ function getCountryFlag(countryName) {
     return flags[countryName] || countryName;
 }
 
+// ---------- Leaderboard Role Sync ----------
+async function syncLeaderboardRoles() {
+    try {
+        const guild = await client.guilds.fetch(CONFIG.SERVER_ID).catch(() => null);
+        if (!guild) return;
+
+        const onLbDiscordIds = new Set();
+        for (const pid of db.leaderboard) {
+            if (!pid) continue;
+            const p = getProfile(pid);
+            if (p && p.discordId) onLbDiscordIds.add(p.discordId);
+        }
+
+        // Add role to everyone currently on the leaderboard
+        for (const discordId of onLbDiscordIds) {
+            const member = await guild.members.fetch(discordId).catch(() => null);
+            if (member && !member.roles.cache.has(CONFIG.LB_ROLE)) {
+                await member.roles.add(CONFIG.LB_ROLE).catch(() => {});
+            }
+        }
+
+        // Remove role from members who have it but are no longer on the leaderboard
+        const role = await guild.roles.fetch(CONFIG.LB_ROLE).catch(() => null);
+        if (role) {
+            for (const [memberId, member] of role.members) {
+                if (!onLbDiscordIds.has(memberId)) {
+                    await member.roles.remove(CONFIG.LB_ROLE).catch(() => {});
+                }
+            }
+        }
+    } catch (err) {
+        console.error('LB Role sync error:', err);
+    }
+}
+
 // ---------- Role Syncing Logic ----------
 function getSyncedRoles(member) {
     const roles = member.roles.cache;
@@ -322,7 +357,8 @@ client.once('ready', async () => {
             await ch.send({ embeds: [embed], components: [row] });
         }
     }
-    // Start Status Loop
+    // Sync Top Player roles & Start Status Loop
+    await syncLeaderboardRoles();
     setInterval(updateStatusMessage, 60000);
     updateStatusMessage();
 });
@@ -496,6 +532,7 @@ client.on('interactionCreate', async interaction => {
             }
             db.leaderboard = Array(50).fill(null); saveData();
             await updateLB(null, true);
+            await syncLeaderboardRoles();
             return interaction.reply({ content: '✅ Leaderboard wiped and 50 empty slots created.', ephemeral: true });
         }
 
@@ -512,6 +549,7 @@ client.on('interactionCreate', async interaction => {
             await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = profileId; saveData();
             await updateLB([spot - 1]);
+            await syncLeaderboardRoles();
             return interaction.editReply({ content: `✅ Assigned Profile #${profileId} to spot #${spot}.` });
         }
 
@@ -522,6 +560,7 @@ client.on('interactionCreate', async interaction => {
             await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = profileId; saveData();
             await updateLB([spot - 1]);
+            await syncLeaderboardRoles();
             return interaction.editReply({ content: `✅ Spot #${spot} is now Profile #${profileId}.` });
         }
 
@@ -595,6 +634,7 @@ client.on('interactionCreate', async interaction => {
             });
             delete db.profiles[id]; saveData();
             if (changedSpots.length > 0) await updateLB(changedSpots);
+            await syncLeaderboardRoles();
             return interaction.editReply({ content: `✅ Deleted Profile #${id} and removed from LB.` });
         }
 
@@ -619,6 +659,7 @@ client.on('interactionCreate', async interaction => {
             loser.losses++; loser.streak = 0; loser.status = 'Cooldown';
             delete db.tickets[ticketId]; saveData();
             if (changedSpots.length > 0) await updateLB(changedSpots);
+            await syncLeaderboardRoles();
             await interaction.editReply({ content: `✅ Match recorded. Score: ${score}. ${winner.robloxUsername} (+1 W), ${loser.robloxUsername} (+1 L).` });
             const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
         }
@@ -661,7 +702,8 @@ client.on('interactionCreate', async interaction => {
         if (commandName === 'refresh') {
             await interaction.deferReply({ ephemeral: true });
             await updateLB(null, false);
-            return interaction.editReply('✅ All LB channels refreshed in place.');
+            await syncLeaderboardRoles();
+            return interaction.editReply('✅ All LB channels refreshed in place & roles synced.');
         }
 
         if (commandName === 'view') {
@@ -674,6 +716,7 @@ client.on('interactionCreate', async interaction => {
             await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = null; saveData();
             await updateLB([spot - 1]);
+            await syncLeaderboardRoles();
             return interaction.editReply({ content: `✅ Cleared spot #${spot}.` });
         }
 		
@@ -785,23 +828,29 @@ client.on('interactionCreate', async interaction => {
                     await interaction.deferReply({ ephemeral: true });
                     db.leaderboard[openSpot] = profile.id; saveData();
                     await updateLB([openSpot]);
+                    await syncLeaderboardRoles();
                     return interaction.editReply({ content: `✅ Claimed vacancy at #${openSpot + 1}!` });
                 }
                 return interaction.reply({ content: '❌ Not eligible for vacancy or range full.', ephemeral: true });
             }
 
             const spot = lbIndex + 1;
-            let range = spot <= 10 ? 1 : (spot <= 30 ? 2 : 3);
+            const range = spot <= 10 ? 1 : (spot <= 30 ? 2 : 3);
+            const tierMin = spot <= 10 ? 1 : (spot <= 30 ? 11 : 31);
             const options = [];
-            for (let i = 1; i <= range; i++) {
-                const targetSpot = spot - i;
-                if (targetSpot < 1) break;
-                if (spot <= 10 && targetSpot > 10) continue;
-                if (spot > 10 && spot <= 30 && (targetSpot > 30 || targetSpot <= 10)) continue;
-                if (spot > 30 && targetSpot <= 30) continue;
+
+            // Scan upward within the player's tier, skipping vacancies so only actual filled spots count toward range
+            let filledFound = 0;
+            for (let targetSpot = spot - 1; targetSpot >= tierMin && filledFound < range; targetSpot--) {
                 const targetId = db.leaderboard[targetSpot - 1];
-                if (targetId) { const tp = getProfile(targetId); if (tp) options.push({ label: `#${targetSpot} ${tp.robloxUsername}`, value: targetId }); }
+                if (!targetId) continue; // Skip vacant spots completely
+                const tp = getProfile(targetId);
+                if (tp) {
+                    options.push({ label: `#${targetSpot} ${tp.robloxUsername}`, value: targetId });
+                    filledFound++;
+                }
             }
+
             if (options.length === 0) return interaction.reply({ content: '❌ No valid targets in range.', ephemeral: true });
             const select = new StringSelectMenuBuilder().setCustomId('select_challenge').setPlaceholder('Select who to challenge...').addOptions(options);
             return interaction.reply({ content: `You are **#${spot}**, you can challenge:`, components: [new ActionRowBuilder().addComponents(select)], ephemeral: true });
@@ -826,6 +875,7 @@ client.on('interactionCreate', async interaction => {
             await interaction.deferReply({ ephemeral: true });
             delete pendingCreate[user.id]; db.leaderboard = Array(50).fill(null); saveData();
             await updateLB(null, true);
+            await syncLeaderboardRoles();
             return interaction.editReply({ content: '✅ Leaderboard wiped.' });
         }
 
@@ -836,7 +886,7 @@ client.on('interactionCreate', async interaction => {
             if (!rbxData) return interaction.editReply('❌ Roblox user not found.');
             const code = generateCode(); db.pendingVerifications[user.id] = { code, rbxData, synced: getSyncedRoles(member) }; saveData();
             const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('btn_verify_final').setLabel('Verify Now').setStyle(ButtonStyle.Success));
-            return interaction.editReply({ content: `🔑 Put this in your Roblox Bio: **${code}**\nClick below to finish.`, components: [row] });
+            return interaction.editReply({ content: `🔑 Put this in your Roblox Bio: '**${code}**'\nClick below to finish.`, components: [row] });
         }
 
         if (customId.startsWith('modal_del_')) {
