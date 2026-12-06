@@ -921,14 +921,14 @@ client.on('interactionCreate', async interaction => {
             return interaction.editReply({ content: '✅ Leaderboard wiped.' });
         }
 
-        if (customId === 'modal_verify') {
+if (customId === 'modal_verify') {
             const rbxName = interaction.fields.getTextInputValue('rbx_input');
             await interaction.deferReply({ ephemeral: true });
             const rbxData = await fetchRobloxData(rbxName);
             if (!rbxData) return interaction.editReply('❌ Roblox user not found.');
             const code = generateCode(); db.pendingVerifications[user.id] = { code, rbxData, synced: getSyncedRoles(member) }; saveData();
             const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('btn_verify_final').setLabel('Verify Now').setStyle(ButtonStyle.Success));
-            return interaction.editReply({ content: `🔑 Put this in your Roblox Bio: '**${code}**'\nClick below to finish.`, components: [row] });
+            return interaction.editReply({ content: `🔑 Put this in your Roblox Bio: \`${code}\`\nClick below to finish.`, components: [row] });
         }
 
         if (customId.startsWith('modal_del_')) {
