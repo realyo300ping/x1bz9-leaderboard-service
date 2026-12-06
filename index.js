@@ -58,7 +58,7 @@ const CONFIG = {
 
 // ---------- Data Management ----------
 const DATA_FILE = './data/data.json';
-let db = { profiles: {}, leaderboard: [], tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
+let db = { profiles: {}, leaderboard: [], lbMessageIds: {}, tickets: {}, nextId: 1001, perms: [], pendingVerifications: {}, statusMessageId: null };
 
 function loadData() {
     try {
@@ -67,6 +67,7 @@ function loadData() {
             if (!db.nextId) db.nextId = 1001;
             if (!db.perms) db.perms = [];
             if (!db.pendingVerifications) db.pendingVerifications = {};
+            if (!db.lbMessageIds) db.lbMessageIds = {};
         }
     } catch (err) { console.error('Data load error:', err); }
 }
@@ -349,72 +350,127 @@ function generateProfileEmbed(profile, member) {
     return embed;
 }
 
-// ---------- Leaderboard Display Logic ----------
-async function updateLB() {
-    const questionMarkURL = 'https://raw.githubusercontent.com/twitter/twemoji/master/assets/72x72/2753.png';
+// ---------- Leaderboard Display Logic (Edits ONLY Affected Boards) ----------
+function buildChannelEmbeds(boardIndex) {
     const gradientLineURL = 'https://cdn.discordapp.com/attachments/1327188364885102594/1443075988580995203/fixedbulletlines.gif?ex=6b157a7e&is=6b1428fe&hm=0461bc6a34da88f783cce4325e2f57b0c958d2d991db451863e9437423e13a76&';
+    const embeds = [];
 
-    for (let i = 0; i < 5; i++) {
+    for (let j = 0; j < 10; j++) {
+        const spot = boardIndex * 10 + j;
+        const pid = db.leaderboard[spot];
+        const profile = pid ? getProfile(pid) : null;
+
+        const embed = new EmbedBuilder()
+            .setImage(gradientLineURL);
+
+        if (profile) {
+            const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
+            const flagEmoji = getCountryFlag(profile.country);
+
+            embed
+                .setColor('#000000')
+                .setTitle(`Rank #${spot + 1} - ${profile.robloxUsername}`)
+                .setDescription(
+                    `**ID**: ${profile.id}\n` +
+                    `| <@${profile.discordId}> |\n` +
+                    `Region: **Tokyo**\n` +
+                    `Country: ${flagEmoji}\n` +
+                    `Stage: **${profile.stage}**\n` +
+                    `-# Status: ${profile.status || 'Challengeable'}\n` +
+                    `-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`
+                );
+
+            if (profile.avatarUrl) {
+                embed.setThumbnail(profile.avatarUrl);
+            } else if (profile.robloxId) {
+                embed.setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${profile.robloxId}&width=420&height=420&format=png`);
+            }
+        } else {
+            embed
+                .setColor('#606060')
+                .setTitle(`Rank #${spot + 1} - Vacant`)
+                .setDescription(
+                    `| Vacant |\n` +
+                    `Region: -\n` +
+                    `Country: -\n` +
+                    `Stage: -`
+                );
+        }
+
+        embeds.push(embed);
+    }
+
+    return embeds;
+}
+
+async function updateLB(changedSpots = null, forceRecreate = false) {
+    // Determine which board indices (0-4) actually need updating
+    let targetBoards;
+    if (Array.isArray(changedSpots) && changedSpots.length > 0) {
+        const boardSet = new Set();
+        for (const spotIdx of changedSpots) {
+            if (spotIdx >= 0 && spotIdx < 50) {
+                boardSet.add(Math.floor(spotIdx / 10));
+            }
+        }
+        targetBoards = Array.from(boardSet);
+    } else {
+        targetBoards = [0, 1, 2, 3, 4];
+    }
+
+    let messageIdsChanged = false;
+
+    for (const i of targetBoards) {
         const chId = CONFIG.LB_CHANNELS[i];
         const ch = await client.channels.fetch(chId).catch(() => null);
         if (!ch) continue;
-        
-        const msgs = await ch.messages.fetch({ limit: 20 }).catch(() => null);
-        if (msgs) {
-            const botMsgs = msgs.filter(m => m.author.id === client.user.id);
-            for (const m of botMsgs.values()) await m.delete().catch(() => {});
-        }
-        
-        const embeds = [];
-        for (let j = 0; j < 10; j++) {
-            const spot = i * 10 + j;
-            const pid = db.leaderboard[spot];
-            const profile = pid ? getProfile(pid) : null;
-            
-            const embed = new EmbedBuilder()
-                .setImage(gradientLineURL);
 
-            if (profile) {
-                const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
-                const flagEmoji = getCountryFlag(profile.country);
-                
-                embed
-                    .setColor('#000000')
-                    .setTitle(`Rank #${spot + 1} - ${profile.robloxUsername}`)
-                    .setDescription(
-                        `**ID**: ${profile.id}\n` +
-                        `| <@${profile.discordId}> |\n` +
-                        `Region: **Tokyo**\n` +
-                        `Country: ${flagEmoji}\n` +
-                        `Stage: **${profile.stage}**\n` +
-                        `-# Status: ${profile.status || 'Challengeable'}\n` +
-                        `-# record: ${profile.wins} W, ${profile.losses} L (${winRate}%) | streak: ${profile.streak || 0}`
-                    );
+        const embeds = buildChannelEmbeds(i);
+        let existingMsgId = db.lbMessageIds[chId] || null;
 
-                if (profile.avatarUrl) {
-                    embed.setThumbnail(profile.avatarUrl);
-                } else if (profile.robloxId) {
-                    embed.setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${profile.robloxId}&width=420&height=420&format=png`);
-                } else {
-                    embed.setThumbnail(questionMarkURL);
+        // If we don't have a saved messageId yet, try finding the bot's existing message in the channel
+        if (!existingMsgId) {
+            const msgs = await ch.messages.fetch({ limit: 15 }).catch(() => null);
+            if (msgs) {
+                const botMsg = msgs.find(m => m.author.id === client.user.id);
+                if (botMsg) {
+                    existingMsgId = botMsg.id;
+                    db.lbMessageIds[chId] = existingMsgId;
+                    messageIdsChanged = true;
                 }
-            } else {
-                embed
-                    .setColor('#606060')
-                    .setTitle(`Rank #${spot + 1} - Vacant`)
-                    .setDescription(
-                        `| Vacant |\n` +
-                        `Region: -\n` +
-                        `Country: -\n` +
-                        `Stage: -`
-                    )
-                    .setThumbnail(questionMarkURL);
             }
-
-            embeds.push(embed);
         }
-        await ch.send({ embeds }).catch(() => {});
+
+        // Edit the existing board message in place if not forcing recreate
+        if (existingMsgId && !forceRecreate) {
+            try {
+                const msg = await ch.messages.fetch(existingMsgId);
+                await msg.edit({ embeds });
+                continue;
+            } catch {
+                // Message was deleted manually; fall through to send a fresh one
+                db.lbMessageIds[chId] = null;
+                messageIdsChanged = true;
+            }
+        }
+
+        // Only delete & re-send if forceRecreate is true or no message exists yet
+        if (forceRecreate) {
+            const msgs = await ch.messages.fetch({ limit: 20 }).catch(() => null);
+            if (msgs) {
+                const botMsgs = msgs.filter(m => m.author.id === client.user.id);
+                for (const m of botMsgs.values()) await m.delete().catch(() => {});
+            }
+        }
+
+        const sentMsg = await ch.send({ embeds }).catch(() => null);
+        if (sentMsg) {
+            db.lbMessageIds[chId] = sentMsg.id;
+            messageIdsChanged = true;
+        }
     }
+
+    if (messageIdsChanged) saveData();
 }
 
 // ---------- Unified Interaction Handler ----------
@@ -444,6 +500,7 @@ client.on('interactionCreate', async interaction => {
                 return interaction.showModal(modal);
             }
             db.leaderboard = Array(50).fill(null); saveData();
+            await updateLB(null, true);
             return interaction.reply({ content: '✅ Leaderboard wiped and 50 empty slots created.', ephemeral: true });
         }
 
@@ -457,18 +514,20 @@ client.on('interactionCreate', async interaction => {
             const spot = interaction.options.getInteger('spot');
             const profileId = interaction.options.getInteger('profile_id').toString();
             if (!getProfile(profileId)) return interaction.reply({ content: `❌ Profile ID ${profileId} does not exist.`, ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = profileId; saveData();
-            await updateLB();
-            return interaction.reply({ content: `✅ Assigned Profile #${profileId} to spot #${spot}.`, ephemeral: true });
+            await updateLB([spot - 1]);
+            return interaction.editReply({ content: `✅ Assigned Profile #${profileId} to spot #${spot}.` });
         }
 
         if (commandName === 'editrank') {
             const spot = interaction.options.getInteger('spot');
             const profileId = interaction.options.getInteger('profile_id').toString();
             if (!getProfile(profileId)) return interaction.reply({ content: `❌ Profile ID ${profileId} does not exist.`, ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = profileId; saveData();
-            await updateLB();
-            return interaction.reply({ content: `✅ Spot #${spot} is now Profile #${profileId}.`, ephemeral: true });
+            await updateLB([spot - 1]);
+            return interaction.editReply({ content: `✅ Spot #${spot} is now Profile #${profileId}.` });
         }
 
         if (commandName === 'profile') {
@@ -523,17 +582,25 @@ client.on('interactionCreate', async interaction => {
             const value = interaction.options.getString('value');
             const profile = getProfile(id);
             if (!profile) return interaction.reply({ content: `❌ Profile ID ${id} does not exist.`, ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
             profile[field] = isNaN(value) ? value : parseInt(value); saveData();
-            return interaction.reply({ content: `✅ Updated **${field}** for Profile #${id} to \`${value}\`.`, ephemeral: true });
+            const lbIdx = db.leaderboard.indexOf(id);
+            if (lbIdx !== -1) await updateLB([lbIdx]);
+            return interaction.editReply({ content: `✅ Updated **${field}** for Profile #${id} to \`${value}\`.` });
         }
 
         if (commandName === 'deleteprofile') {
             const id = interaction.options.getInteger('id').toString();
             if (!getProfile(id)) return interaction.reply({ content: `❌ Profile ID ${id} does not exist.`, ephemeral: true });
-            delete db.profiles[id]; 
-            db.leaderboard = db.leaderboard.map(pId => pId === id ? null : pId); saveData();
-            await updateLB();
-            return interaction.reply({ content: `✅ Deleted Profile #${id} and removed from LB.`, ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
+            const changedSpots = [];
+            db.leaderboard = db.leaderboard.map((pId, idx) => {
+                if (pId === id) { changedSpots.push(idx); return null; }
+                return pId;
+            });
+            delete db.profiles[id]; saveData();
+            if (changedSpots.length > 0) await updateLB(changedSpots);
+            return interaction.editReply({ content: `✅ Deleted Profile #${id} and removed from LB.` });
         }
 
         if (commandName === 'postset') {
@@ -546,13 +613,18 @@ client.on('interactionCreate', async interaction => {
             if (!cProfile || !dProfile) return interaction.reply({ content: '❌ Profiles missing.', ephemeral: true });
             let winner = winnerId === cProfile.id ? cProfile : (winnerId === dProfile.id ? dProfile : null);
             if (!winner) return interaction.reply({ content: '❌ Winner ID must be in the ticket.', ephemeral: true });
+            await interaction.deferReply();
             const loser = winner.id === cProfile.id ? dProfile : cProfile;
             const cSpot = db.leaderboard.indexOf(cProfile.id); const dSpot = db.leaderboard.indexOf(dProfile.id);
+            const changedSpots = [];
+            if (cSpot !== -1) changedSpots.push(cSpot);
+            if (dSpot !== -1) changedSpots.push(dSpot);
             if (cSpot > dSpot) { db.leaderboard[dSpot] = cProfile.id; db.leaderboard[cSpot] = dProfile.id; }
             winner.wins++; winner.streak = (winner.streak || 0) + 1; winner.status = 'Challengeable';
             loser.losses++; loser.streak = 0; loser.status = 'Cooldown';
-            delete db.tickets[ticketId]; saveData(); await updateLB();
-            await interaction.reply({ content: `✅ Match recorded. Score: ${score}. ${winner.robloxUsername} (+1 W), ${loser.robloxUsername} (+1 L).` });
+            delete db.tickets[ticketId]; saveData();
+            if (changedSpots.length > 0) await updateLB(changedSpots);
+            await interaction.editReply({ content: `✅ Match recorded. Score: ${score}. ${winner.robloxUsername} (+1 W), ${loser.robloxUsername} (+1 L).` });
             const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
         }
 
@@ -560,7 +632,12 @@ client.on('interactionCreate', async interaction => {
             const ticketId = interaction.options.getString('ticket_id');
             const ticket = db.tickets[ticketId];
             if (!ticket) return interaction.reply({ content: '❌ Invalid ticket ID.', ephemeral: true });
-            const dProfile = getProfile(ticket.defenderId); if (dProfile) dProfile.status = 'Challengeable';
+            const dProfile = getProfile(ticket.defenderId);
+            if (dProfile) {
+                dProfile.status = 'Challengeable';
+                const dSpot = db.leaderboard.indexOf(dProfile.id);
+                if (dSpot !== -1) await updateLB([dSpot]);
+            }
             delete db.tickets[ticketId]; saveData();
             await interaction.reply({ content: `✅ Set voided.` });
             const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
@@ -588,8 +665,8 @@ client.on('interactionCreate', async interaction => {
 		
         if (commandName === 'refresh') {
             await interaction.deferReply({ ephemeral: true });
-            await updateLB();
-            return interaction.editReply('✅ All LB channels refreshed.');
+            await updateLB(null, false);
+            return interaction.editReply('✅ All LB channels refreshed in place.');
         }
 
         if (commandName === 'view') {
@@ -599,29 +676,36 @@ client.on('interactionCreate', async interaction => {
 
         if (commandName === 'resetrank') {
             const spot = interaction.options.getInteger('spot');
+            await interaction.deferReply({ ephemeral: true });
             db.leaderboard[spot - 1] = null; saveData();
-            await updateLB();
-            return interaction.reply({ content: `✅ Cleared spot #${spot}.`, ephemeral: true });
+            await updateLB([spot - 1]);
+            return interaction.editReply({ content: `✅ Cleared spot #${spot}.` });
         }
 		
         if (commandName === 'push') {
             const start = interaction.options.getInteger('start') - 1; 
             const end = interaction.options.getInteger('end') - 1;
+            await interaction.deferReply({ ephemeral: true });
             const filled = db.leaderboard.slice(start, end + 1).filter(id => id !== null);
-            for (let i = start; i <= end; i++) db.leaderboard[i] = null;
+            const changedSpots = [];
+            for (let i = start; i <= end; i++) {
+                db.leaderboard[i] = null;
+                changedSpots.push(i);
+            }
             for (let i = 0; i < filled.length; i++) db.leaderboard[start + i] = filled[i];
-            saveData(); await updateLB();
-            return interaction.reply({ content: `✅ Pushed ${filled.length} player(s).`, ephemeral: true });
+            saveData(); await updateLB(changedSpots);
+            return interaction.editReply({ content: `✅ Pushed ${filled.length} player(s).` });
         }
 
         if (commandName === 'swaprank') {
             const s1 = interaction.options.getInteger('spot1') - 1; 
             const s2 = interaction.options.getInteger('spot2') - 1;
+            await interaction.deferReply({ ephemeral: true });
             const temp = db.leaderboard[s1]; 
             db.leaderboard[s1] = db.leaderboard[s2]; 
             db.leaderboard[s2] = temp;
-            saveData(); await updateLB();
-            return interaction.reply({ content: `✅ Swapped #${s1 + 1} and #${s2 + 1}.`, ephemeral: true });
+            saveData(); await updateLB([s1, s2]);
+            return interaction.editReply({ content: `✅ Swapped #${s1 + 1} and #${s2 + 1}.` });
         }
     }
 
@@ -666,6 +750,8 @@ client.on('interactionCreate', async interaction => {
                 }
             }
             saveData();
+            const lbIdx = db.leaderboard.indexOf(profile.id);
+            if (lbIdx !== -1) await updateLB([lbIdx]);
             return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${profile.country}` });
         }
 
@@ -678,6 +764,8 @@ client.on('interactionCreate', async interaction => {
             const profile = getProfileByDiscord(user.id);
             if (!profile) return interaction.update({ content: '❌ No profile.', components: [] });
             profile.robloxUsername = 'Unverified'; profile.robloxId = null; profile.avatarUrl = null; saveData();
+            const lbIdx = db.leaderboard.indexOf(profile.id);
+            if (lbIdx !== -1) await updateLB([lbIdx]);
             await logAction(guild, user.id, 'Force Unverify', `Unverified Profile #${profile.id}`);
             return interaction.update({ content: '✅ Unverified. Stats kept.', components: [] });
         }
@@ -690,7 +778,6 @@ client.on('interactionCreate', async interaction => {
             const lbIndex = db.leaderboard.indexOf(profile.id);
             
             if (lbIndex === -1) {
-                let canClaim = false, rangeStr = '';
                 const s = profile.stage || '';
                 const isStage0 = s.startsWith('Stage 0'), isStage1H = s.startsWith('Stage 1 High'), isStage1M = s.startsWith('Stage 1 Mid'), isStage1L = s.startsWith('Stage 1 Low'), isStage2H = s.startsWith('Stage 2 High');
                 
@@ -699,7 +786,12 @@ client.on('interactionCreate', async interaction => {
                 else if (isStage1L) openSpot = db.leaderboard.findIndex((id, idx) => idx >= 10 && idx <= 29 && id === null);
                 else if (isStage2H) openSpot = db.leaderboard.findIndex((id, idx) => idx >= 30 && idx <= 49 && id === null);
                 
-                if (openSpot !== -1) { db.leaderboard[openSpot] = profile.id; saveData(); await updateLB(); return interaction.reply({ content: `✅ Claimed vacancy at #${openSpot + 1}!`, ephemeral: true }); }
+                if (openSpot !== -1) {
+                    await interaction.deferReply({ ephemeral: true });
+                    db.leaderboard[openSpot] = profile.id; saveData();
+                    await updateLB([openSpot]);
+                    return interaction.editReply({ content: `✅ Claimed vacancy at #${openSpot + 1}!` });
+                }
                 return interaction.reply({ content: '❌ Not eligible for vacancy or range full.', ephemeral: true });
             }
 
@@ -736,8 +828,10 @@ client.on('interactionCreate', async interaction => {
 
         if (customId === 'modal_confirm_create') {
             if (interaction.fields.getTextInputValue('confirm_code') !== pendingCreate[user.id]) return interaction.reply({ content: '❌ Incorrect code.', ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
             delete pendingCreate[user.id]; db.leaderboard = Array(50).fill(null); saveData();
-            return interaction.reply({ content: '✅ Leaderboard wiped.', ephemeral: true });
+            await updateLB(null, true);
+            return interaction.editReply({ content: '✅ Leaderboard wiped.' });
         }
 
         if (customId === 'modal_verify') {
@@ -755,7 +849,15 @@ client.on('interactionCreate', async interaction => {
             await interaction.reply({ content: `Deleting ticket...`, ephemeral: true });
             await logAction(guild, user.id, 'Delete Ticket', `Channel: ${channel.name} | Reason: ${interaction.fields.getTextInputValue('reason')}`);
             const ticket = db.tickets[targetId];
-            if (ticket) { const d = getProfile(ticket.defenderId); if (d) d.status = 'Challengeable'; delete db.tickets[targetId]; saveData(); }
+            if (ticket) {
+                const d = getProfile(ticket.defenderId);
+                if (d) {
+                    d.status = 'Challengeable';
+                    const dSpot = db.leaderboard.indexOf(d.id);
+                    if (dSpot !== -1) await updateLB([dSpot]);
+                }
+                delete db.tickets[targetId]; saveData();
+            }
             await channel.delete().catch(() => {});
         }
     }
@@ -781,6 +883,7 @@ client.on('interactionCreate', async interaction => {
 
         db.tickets[ticketCh.id] = { challengerId: challengerProfile.id, defenderId: targetId };
         targetProfile.status = 'Being Challenged'; saveData();
+        if (dSpot > 0) await updateLB([dSpot - 1]);
 
         const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`btn_del_ticket_${ticketCh.id}`).setLabel('DELETE').setStyle(ButtonStyle.Danger));
         await ticketCh.send({ content: `<@${targetProfile.discordId}> Your spot #${dSpot}\nID: ${targetProfile.id}\n\nis being challenged by <@${challengerProfile.discordId}> : (#${cSpot})\nChallenger ID: ${challengerProfile.id}\n\nDiscuss time below\n||<@&${CONFIG.REF_ROLE}>||`, components: [row] });
@@ -788,7 +891,7 @@ client.on('interactionCreate', async interaction => {
     }
 });
 
-// Prevent unhandled promise rejections (like expired Discord interactions) from crashing the bot
+// ---------- Global Error Safety ----------
 process.on('unhandledRejection', error => {
     console.error('Unhandled promise rejection:', error);
 });
