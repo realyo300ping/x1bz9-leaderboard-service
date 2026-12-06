@@ -404,7 +404,6 @@ function buildChannelEmbeds(boardIndex) {
 }
 
 async function updateLB(changedSpots = null, forceRecreate = false) {
-    // Determine which board indices (0-4) actually need updating
     let targetBoards;
     if (Array.isArray(changedSpots) && changedSpots.length > 0) {
         const boardSet = new Set();
@@ -428,7 +427,6 @@ async function updateLB(changedSpots = null, forceRecreate = false) {
         const embeds = buildChannelEmbeds(i);
         let existingMsgId = db.lbMessageIds[chId] || null;
 
-        // If we don't have a saved messageId yet, try finding the bot's existing message in the channel
         if (!existingMsgId) {
             const msgs = await ch.messages.fetch({ limit: 15 }).catch(() => null);
             if (msgs) {
@@ -441,20 +439,17 @@ async function updateLB(changedSpots = null, forceRecreate = false) {
             }
         }
 
-        // Edit the existing board message in place if not forcing recreate
         if (existingMsgId && !forceRecreate) {
             try {
                 const msg = await ch.messages.fetch(existingMsgId);
                 await msg.edit({ embeds });
                 continue;
             } catch {
-                // Message was deleted manually; fall through to send a fresh one
                 db.lbMessageIds[chId] = null;
                 messageIdsChanged = true;
             }
         }
 
-        // Only delete & re-send if forceRecreate is true or no message exists yet
         if (forceRecreate) {
             const msgs = await ch.messages.fetch({ limit: 20 }).catch(() => null);
             if (msgs) {
@@ -862,7 +857,7 @@ client.on('interactionCreate', async interaction => {
         }
     }
 
-// ---------- SELECT MENUS ----------
+    // ---------- SELECT MENUS ----------
     if (interaction.isStringSelectMenu() && interaction.customId === 'select_challenge') {
         const targetId = interaction.values[0];
         const challengerProfile = getProfileByDiscord(user.id); 
@@ -871,7 +866,6 @@ client.on('interactionCreate', async interaction => {
         const dSpot = db.leaderboard.indexOf(targetId) + 1;
         await interaction.deferReply({ ephemeral: true });
         
-        // Ensure members are fetched so permissionOverwrites never throws InvalidType
         const challengerMember = await guild.members.fetch(challengerProfile.discordId).catch(() => null);
         const targetMember = await guild.members.fetch(targetProfile.discordId).catch(() => null);
 
@@ -907,6 +901,7 @@ client.on('interactionCreate', async interaction => {
         await ticketCh.send({ content: `<@${targetProfile.discordId}> Your spot #${dSpot}\nID: ${targetProfile.id}\n\nis being challenged by <@${challengerProfile.discordId}> : (#${cSpot})\nChallenger ID: ${challengerProfile.id}\n\nDiscuss time below\n||<@&${CONFIG.REF_ROLE}>||`, components: [row] });
         return interaction.editReply(`✅ Ticket created: <#${ticketCh.id}>`);
     }
+});
 
 // ---------- Global Error Safety ----------
 process.on('unhandledRejection', error => {
