@@ -90,16 +90,9 @@ const isProfileVerified = (profile) => Boolean(profile && profile.robloxId && pr
 function getCountryFlag(countryName) {
     if (!countryName) return '-';
     const flags = {
-        "Korea": "🇰🇷",
-        "China": "🇨🇳",
-        "Taiwan": "🇹🇼",
-        "Japan": "🇯🇵",
-        "Philippines": "🇵🇭",
-        "Indonesia": "🇮🇩",
-        "Vietnam": "🇻🇳",
-        "Thailand": "🇹🇭",
-        "Singapore": "🇸🇬",
-        "Russia": "🇷🇺"
+        "Korea": "🇰🇷", "China": "🇨🇳", "Taiwan": "🇹🇼", "Japan": "🇯🇵",
+        "Philippines": "🇵🇭", "Indonesia": "🇮🇩", "Vietnam": "🇻🇳",
+        "Thailand": "🇹🇭", "Singapore": "🇸🇬", "Russia": "🇷🇺"
     };
     return flags[countryName] || countryName;
 }
@@ -117,7 +110,6 @@ async function syncLeaderboardRoles() {
             if (p && p.discordId) onLbDiscordIds.add(p.discordId);
         }
 
-        // Add role to everyone currently on the leaderboard
         for (const discordId of onLbDiscordIds) {
             const member = await guild.members.fetch(discordId).catch(() => null);
             if (member && !member.roles.cache.has(CONFIG.LB_ROLE)) {
@@ -125,7 +117,6 @@ async function syncLeaderboardRoles() {
             }
         }
 
-        // Remove role from members who have it but are no longer on the leaderboard
         const role = await guild.roles.fetch(CONFIG.LB_ROLE).catch(() => null);
         if (role) {
             for (const [memberId, member] of role.members) {
@@ -315,10 +306,8 @@ const commands = [
     new SlashCommandBuilder().setName('voidset').setDescription('(Ref) Void an active ticket')
         .addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true)),
     new SlashCommandBuilder().setName('postset').setDescription('(Ref) Post a match result')
-        .addStringOption(o => o.setName('ticket_id').setDescription('Ticket Channel ID').setRequired(true))
-        .addStringOption(o => o.setName('winner').setDescription('Winning Profile ID').setRequired(true))
-        .addStringOption(o => o.setName('score').setDescription('Match Score').setRequired(true))
-        .addBooleanOption(o => o.setName('post').setDescription('Post results?').setRequired(true)),
+        .addStringOption(o => o.setName('winner').setDescription('Winner (e.g. challenger, defender, or username)').setRequired(true))
+        .addStringOption(o => o.setName('score').setDescription('Match Score (e.g. 3-1)').setRequired(true)),
     new SlashCommandBuilder().setName('giveperm').setDescription('(Owner) Grant perm access')
         .addUserOption(o => o.setName('user').setDescription('User').setRequired(true)),
     new SlashCommandBuilder().setName('removeperm').setDescription('(Owner) Remove perm access')
@@ -343,7 +332,6 @@ client.once('ready', async () => {
     await client.application.commands.set(commands);
     console.log('Commands registered.');
     
-    // Setup Panel
     const ch = await client.channels.fetch(CONFIG.PANEL_CHANNEL).catch(() => null);
     if (ch) {
         const msgs = await ch.messages.fetch({ limit: 10 });
@@ -358,19 +346,15 @@ client.once('ready', async () => {
             await ch.send({ embeds: [embed], components: [row] });
         }
     }
-    // Sync Top Player roles & Start Status Loop
     await syncLeaderboardRoles();
     setInterval(updateStatusMessage, 60000);
     updateStatusMessage();
 });
 
-// ---------- Logger Helper (Bulletproof + Fallback) ----------
+// ---------- Logger Helper ----------
 async function logAction(guild, executorId, action, details, color = '#FF0000') {
     try {
-        const logCh = await client.channels.fetch(CONFIG.LOG_CHANNEL).catch(err => {
-            console.error(`❌ Cannot fetch LOG_CHANNEL (${CONFIG.LOG_CHANNEL}):`, err.message);
-            return null;
-        });
+        const logCh = await client.channels.fetch(CONFIG.LOG_CHANNEL).catch(() => null);
         if (!logCh) return;
 
         const safeDetails = String(details || 'None').slice(0, 1024);
@@ -384,14 +368,9 @@ async function logAction(guild, executorId, action, details, color = '#FF0000') 
             )
             .setTimestamp();
 
-        try {
-            await logCh.send({ embeds: [embed] });
-        } catch (embedErr) {
-            console.error('Embed log failed, falling back to plain text:', embedErr.message);
-            await logCh.send(`📝 **[${action}]** by <@${executorId}> (\`${executorId}\`)\n${safeDetails}`).catch(e => {
-                console.error('Plain text log also failed:', e.message);
-            });
-        }
+        await logCh.send({ embeds: [embed] }).catch(async () => {
+            await logCh.send(`📝 **[${action}]** by <@${executorId}> (\`${executorId}\`)\n${safeDetails}`).catch(() => {});
+        });
     } catch (e) {
         console.error('Log failed:', e);
     }
@@ -410,7 +389,7 @@ function generateProfileEmbed(profile, member) {
     return embed;
 }
 
-// ---------- Leaderboard Display Logic (Edits ONLY Affected Boards) ----------
+// ---------- Leaderboard Display Logic ----------
 function buildChannelEmbeds(boardIndex) {
     const gradientLineURL = 'https://cdn.discordapp.com/attachments/1327188364885102594/1443075988580995203/fixedbulletlines.gif?ex=6b157a7e&is=6b1428fe&hm=0461bc6a34da88f783cce4325e2f57b0c958d2d991db451863e9437423e13a76&';
     const embeds = [];
@@ -420,8 +399,7 @@ function buildChannelEmbeds(boardIndex) {
         const pid = db.leaderboard[spot];
         const profile = pid ? getProfile(pid) : null;
 
-        const embed = new EmbedBuilder()
-            .setImage(gradientLineURL);
+        const embed = new EmbedBuilder().setImage(gradientLineURL);
 
         if (profile) {
             const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
@@ -449,17 +427,10 @@ function buildChannelEmbeds(boardIndex) {
             embed
                 .setColor('#606060')
                 .setTitle(`Rank #${spot + 1} - Vacant`)
-                .setDescription(
-                    `| Vacant |\n` +
-                    `Region: -\n` +
-                    `Country: -\n` +
-                    `Stage: -`
-                );
+                .setDescription(`| Vacant |\nRegion: -\nCountry: -\nStage: -`);
         }
-
         embeds.push(embed);
     }
-
     return embeds;
 }
 
@@ -468,9 +439,7 @@ async function updateLB(changedSpots = null, forceRecreate = false) {
     if (Array.isArray(changedSpots) && changedSpots.length > 0) {
         const boardSet = new Set();
         for (const spotIdx of changedSpots) {
-            if (spotIdx >= 0 && spotIdx < 50) {
-                boardSet.add(Math.floor(spotIdx / 10));
-            }
+            if (spotIdx >= 0 && spotIdx < 50) boardSet.add(Math.floor(spotIdx / 10));
         }
         targetBoards = Array.from(boardSet);
     } else {
@@ -478,7 +447,6 @@ async function updateLB(changedSpots = null, forceRecreate = false) {
     }
 
     let messageIdsChanged = false;
-
     for (const i of targetBoards) {
         const chId = CONFIG.LB_CHANNELS[i];
         const ch = await client.channels.fetch(chId).catch(() => null);
@@ -524,7 +492,6 @@ async function updateLB(changedSpots = null, forceRecreate = false) {
             messageIdsChanged = true;
         }
     }
-
     if (messageIdsChanged) saveData();
 }
 
@@ -577,7 +544,7 @@ client.on('interactionCreate', async interaction => {
             db.leaderboard[spot - 1] = profileId; saveData();
             await updateLB([spot - 1]);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /setrank', `Spot **#${spot}** set to Profile **#${profileId}** (${targetProfile.robloxUsername} / <@${targetProfile.discordId}>)${prevPid ? ` (Replaced Profile #${prevPid})` : ''}`, '#3498DB');
+            await logAction(guild, user.id, 'Command: /setrank', `Spot **#${spot}** set to Profile **#${profileId}** (${targetProfile.robloxUsername})${prevPid ? ` (Replaced Profile #${prevPid})` : ''}`, '#3498DB');
             return interaction.editReply({ content: `✅ Assigned Profile #${profileId} to spot #${spot}.` });
         }
 
@@ -591,7 +558,7 @@ client.on('interactionCreate', async interaction => {
             db.leaderboard[spot - 1] = profileId; saveData();
             await updateLB([spot - 1]);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /editrank', `Spot **#${spot}** changed to Profile **#${profileId}** (${targetProfile.robloxUsername} / <@${targetProfile.discordId}>)${prevPid ? ` (Previous: #${prevPid})` : ''}`, '#3498DB');
+            await logAction(guild, user.id, 'Command: /editrank', `Spot **#${spot}** changed to Profile **#${profileId}** (${targetProfile.robloxUsername})${prevPid ? ` (Previous: #${prevPid})` : ''}`, '#3498DB');
             return interaction.editReply({ content: `✅ Spot #${spot} is now Profile #${profileId}.` });
         }
 
@@ -624,7 +591,7 @@ client.on('interactionCreate', async interaction => {
             const newId = db.nextId.toString(); db.nextId++;
             db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: 'Unverified', robloxId: null, avatarUrl: null, stage: synced.stage, country: synced.country, wins: 0, losses: 0, streak: 0 };
             saveData();
-            await logAction(guild, user.id, 'Command: /createprofile', `Created Profile **#${newId}** for <@${targetUser.id}> (${synced.stage}, ${synced.country})`, '#2ECC71');
+            await logAction(guild, user.id, 'Command: /createprofile', `Created Profile **#${newId}** for <@${targetUser.id}>`, '#2ECC71');
             return interaction.reply({ content: `✅ Created profile **#${newId}** for <@${targetUser.id}>.`, ephemeral: true });
         }
 
@@ -640,7 +607,7 @@ client.on('interactionCreate', async interaction => {
             const finalRbx = rbxData ? rbxData.username : rbxName;
             db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: finalRbx, robloxId: rbxData ? rbxData.id : null, avatarUrl: rbxData ? rbxData.avatar : null, stage, country, wins: 0, losses: 0, streak: 0 };
             saveData();
-            await logAction(guild, user.id, 'Command: /manualcreateprofile', `Created Profile **#${newId}** for <@${targetUser.id}> | Roblox: **${finalRbx}** | Stage: ${stage} | Country: ${country}`, '#2ECC71');
+            await logAction(guild, user.id, 'Command: /manualcreateprofile', `Created Profile **#${newId}** | Roblox: **${finalRbx}**`, '#2ECC71');
             return interaction.editReply({ content: `✅ Manually created Profile **#${newId}**.` });
         }
 
@@ -655,7 +622,7 @@ client.on('interactionCreate', async interaction => {
             profile[field] = isNaN(value) ? value : parseInt(value); saveData();
             const lbIdx = db.leaderboard.indexOf(id);
             if (lbIdx !== -1) await updateLB([lbIdx]);
-            await logAction(guild, user.id, 'Command: /editprofile', `Profile **#${id}** (<@${profile.discordId}>) | Field \`${field}\`: \`${oldVal}\` → \`${profile[field]}\``, '#F1C40F');
+            await logAction(guild, user.id, 'Command: /editprofile', `Profile **#${id}** | Field \`${field}\`: \`${oldVal}\` → \`${profile[field]}\``, '#F1C40F');
             return interaction.editReply({ content: `✅ Updated **${field}** for Profile #${id} to \`${value}\`.` });
         }
 
@@ -672,36 +639,71 @@ client.on('interactionCreate', async interaction => {
             delete db.profiles[id]; saveData();
             if (changedSpots.length > 0) await updateLB(changedSpots);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /deleteprofile', `Deleted Profile **#${id}** (${profile.robloxUsername} / <@${profile.discordId}>)${changedSpots.length ? ` | Removed from spots: ${changedSpots.map(s => `#${s + 1}`).join(', ')}` : ''}`, '#E74C3C');
+            await logAction(guild, user.id, 'Command: /deleteprofile', `Deleted Profile **#${id}** (${profile.robloxUsername})`, '#E74C3C');
             return interaction.editReply({ content: `✅ Deleted Profile #${id} and removed from LB.` });
         }
 
         if (commandName === 'postset') {
-            const ticketId = interaction.options.getString('ticket_id');
-            const winnerId = interaction.options.getString('winner');
-            const score = interaction.options.getString('score');
+            const ticketId = interaction.channelId;
             const ticket = db.tickets[ticketId];
-            if (!ticket) return interaction.reply({ content: '❌ Invalid ticket ID.', ephemeral: true });
-            const cProfile = getProfile(ticket.challengerId); const dProfile = getProfile(ticket.defenderId);
-            if (!cProfile || !dProfile) return interaction.reply({ content: '❌ Profiles missing.', ephemeral: true });
-            let winner = winnerId === cProfile.id ? cProfile : (winnerId === dProfile.id ? dProfile : null);
-            if (!winner) return interaction.reply({ content: '❌ Winner ID must be in the ticket.', ephemeral: true });
+            if (!ticket) return interaction.reply({ content: '❌ This command must be used inside an active challenge ticket channel.', ephemeral: true });
+            
+            const cProfile = getProfile(ticket.challengerId);
+            const dProfile = getProfile(ticket.defenderId);
+            if (!cProfile || !dProfile) return interaction.reply({ content: '❌ Profiles missing for this ticket.', ephemeral: true });
+
+            const winnerInput = interaction.options.getString('winner').toLowerCase().trim();
+            const score = interaction.options.getString('score');
+
+            let winner = null;
+            let loser = null;
+
+            if (winnerInput.includes('challenger') || winnerInput === cProfile.robloxUsername.toLowerCase() || winnerInput === cProfile.id) {
+                winner = cProfile;
+                loser = dProfile;
+            } else if (winnerInput.includes('defender') || winnerInput === dProfile.robloxUsername.toLowerCase() || winnerInput === dProfile.id) {
+                winner = dProfile;
+                loser = cProfile;
+            } else {
+                return interaction.reply({ content: `❌ Could not determine winner from "${winnerInput}". Type "challenger", "defender", or the winner's Roblox username.`, ephemeral: true });
+            }
+
             await interaction.deferReply();
-            const loser = winner.id === cProfile.id ? dProfile : cProfile;
-            const cSpot = db.leaderboard.indexOf(cProfile.id); const dSpot = db.leaderboard.indexOf(dProfile.id);
+
+            const cSpot = db.leaderboard.indexOf(cProfile.id);
+            const dSpot = db.leaderboard.indexOf(dProfile.id);
             const changedSpots = [];
             if (cSpot !== -1) changedSpots.push(cSpot);
             if (dSpot !== -1) changedSpots.push(dSpot);
-            const swapped = cSpot > dSpot && dSpot !== -1;
-            if (swapped) { db.leaderboard[dSpot] = cProfile.id; db.leaderboard[cSpot] = dProfile.id; }
-            winner.wins++; winner.streak = (winner.streak || 0) + 1; winner.status = 'Challengeable';
-            loser.losses++; loser.streak = 0; loser.status = 'Cooldown';
-            delete db.tickets[ticketId]; saveData();
+
+            // Swap ONLY if the Challenger (lower-ranked / higher index) wins against the Defender
+            let swapped = false;
+            if (winner.id === cProfile.id && cSpot !== -1 && dSpot !== -1 && cSpot > dSpot) {
+                db.leaderboard[dSpot] = cProfile.id;
+                db.leaderboard[cSpot] = dProfile.id;
+                swapped = true;
+            }
+
+            winner.wins++;
+            winner.streak = (winner.streak || 0) + 1;
+            winner.status = 'Challengeable';
+
+            loser.losses++;
+            loser.streak = 0;
+            loser.status = 'Cooldown';
+
+            delete db.tickets[ticketId];
+            saveData();
+
             if (changedSpots.length > 0) await updateLB(changedSpots);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /postset', `Ticket \`${ticketId}\` | Winner: **${winner.robloxUsername}** (#${winner.id}) | Loser: **${loser.robloxUsername}** (#${loser.id}) | Score: \`${score}\` | Swapped: ${swapped ? `Yes (#${cSpot + 1} ↔ #${dSpot + 1})` : 'No'}`, '#2ECC71');
-            await interaction.editReply({ content: `✅ Match recorded. Score: ${score}. ${winner.robloxUsername} (+1 W), ${loser.robloxUsername} (+1 L).` });
-            const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
+
+            await logAction(guild, user.id, 'Command: /postset', `Ticket \`${ticketId}\` | Winner: **${winner.robloxUsername}** | Loser: **${loser.robloxUsername}** | Score: \`${score}\` | Swapped: ${swapped ? 'Yes' : 'No'}`, '#2ECC71');
+            
+            await interaction.editReply({ content: `✅ Match recorded! Score: **${score}**. Winner: **${winner.robloxUsername}** (+1 W), Loser: **${loser.robloxUsername}** (+1 L).` });
+            
+            const ch = guild.channels.cache.get(ticketId);
+            if (ch) await ch.delete().catch(() => {});
         }
 
         if (commandName === 'voidset') {
@@ -715,9 +717,8 @@ client.on('interactionCreate', async interaction => {
                 if (dSpot !== -1) await updateLB([dSpot]);
             }
             delete db.tickets[ticketId]; saveData();
-            await logAction(guild, user.id, 'Command: /voidset', `Voided Ticket \`${ticketId}\` (Challenger #${ticket.challengerId} vs Defender #${ticket.defenderId})`, '#E67E22');
-            await interaction.reply({ content: `✅ Set voided.` });
-            const ch = guild.channels.cache.get(ticketId); if (ch) await ch.delete().catch(() => {});
+            await logAction(guild, user.id, 'Command: /voidset', `Voided Ticket \`${ticketId}\``, '#E67E22');
+            return interaction.reply({ content: `✅ Set voided.` });
         }
 
         if (commandName === 'viewmods') {
@@ -727,7 +728,7 @@ client.on('interactionCreate', async interaction => {
         if (commandName === 'giveperm') {
             const target = interaction.options.getUser('user');
             if (!db.perms.includes(target.id)) { db.perms.push(target.id); saveData(); }
-            await logAction(guild, user.id, 'Command: /giveperm', `Granted Perm access to <@${target.id}> (\`${target.id}\`)`, '#9B59B6');
+            await logAction(guild, user.id, 'Command: /giveperm', `Granted Perm to <@${target.id}>`, '#9B59B6');
             return interaction.reply({ content: `✅ Gave Perm to <@${target.id}>.`, ephemeral: true });
         }
 
@@ -736,7 +737,7 @@ client.on('interactionCreate', async interaction => {
             if (db.perms.includes(target.id)) {
                 db.perms = db.perms.filter(id => id !== target.id);
                 saveData();
-                await logAction(guild, user.id, 'Command: /removeperm', `Removed Perm access from <@${target.id}> (\`${target.id}\`)`, '#9B59B6');
+                await logAction(guild, user.id, 'Command: /removeperm', `Removed Perm from <@${target.id}>`, '#9B59B6');
                 return interaction.reply({ content: `✅ Removed Perm from <@${target.id}>.`, ephemeral: true });
             }
             return interaction.reply({ content: `❌ <@${target.id}> does not have Perm.`, ephemeral: true });
@@ -746,7 +747,7 @@ client.on('interactionCreate', async interaction => {
             await interaction.deferReply({ ephemeral: true });
             await updateLB(null, false);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /refresh', 'Refreshed all leaderboard boards in place & synced roles.', '#95A5A6');
+            await logAction(guild, user.id, 'Command: /refresh', 'Refreshed all leaderboard boards & synced roles.', '#95A5A6');
             return interaction.editReply('✅ All LB channels refreshed in place & roles synced.');
         }
 
@@ -763,7 +764,7 @@ client.on('interactionCreate', async interaction => {
             db.leaderboard[spot - 1] = null; saveData();
             await updateLB([spot - 1]);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /resetrank', `Cleared spot **#${spot}**${prevProf ? ` (Removed #${prevPid} ${prevProf.robloxUsername} / <@${prevProf.discordId}>)` : ' (Was already vacant)'}`, '#E74C3C');
+            await logAction(guild, user.id, 'Command: /resetrank', `Cleared spot **#${spot}**${prevProf ? ` (Removed #${prevPid} ${prevProf.robloxUsername})` : ''}`, '#E74C3C');
             return interaction.editReply({ content: `✅ Cleared spot #${spot}.` });
         }
 		
@@ -779,7 +780,7 @@ client.on('interactionCreate', async interaction => {
             }
             for (let i = 0; i < filled.length; i++) db.leaderboard[start + i] = filled[i];
             saveData(); await updateLB(changedSpots);
-            await logAction(guild, user.id, 'Command: /push', `Pushed **${filled.length}** player(s) up across spots **#${start + 1}** to **#${end + 1}**`, '#3498DB');
+            await logAction(guild, user.id, 'Command: /push', `Pushed **${filled.length}** player(s) from **#${start + 1}** to **#${end + 1}**`, '#3498DB');
             return interaction.editReply({ content: `✅ Pushed ${filled.length} player(s).` });
         }
 
@@ -791,7 +792,7 @@ client.on('interactionCreate', async interaction => {
             db.leaderboard[s1] = db.leaderboard[s2]; 
             db.leaderboard[s2] = temp;
             saveData(); await updateLB([s1, s2]);
-            await logAction(guild, user.id, 'Command: /swaprank', `Swapped spot **#${s1 + 1}** (${db.leaderboard[s1] ? `#${db.leaderboard[s1]}` : 'Vacant'}) with **#${s2 + 1}** (${db.leaderboard[s2] ? `#${db.leaderboard[s2]}` : 'Vacant'})`, '#3498DB');
+            await logAction(guild, user.id, 'Command: /swaprank', `Swapped spot **#${s1 + 1}** and **#${s2 + 1}**`, '#3498DB');
             return interaction.editReply({ content: `✅ Swapped #${s1 + 1} and #${s2 + 1}.` });
         }
     }
@@ -829,14 +830,14 @@ client.on('interactionCreate', async interaction => {
                 const lbIdx = db.leaderboard.indexOf(existingProfile.id);
                 if (lbIdx !== -1) await updateLB([lbIdx]);
 
-                await logAction(guild, user.id, 'Re-Verify Profile', `Profile **#${existingProfile.id}** re-verified as **${pending.rbxData.username}** (\`${pending.rbxData.id}\`) | Stage: ${existingProfile.stage} | Country: ${existingProfile.country}`, '#2ECC71');
+                await logAction(guild, user.id, 'Re-Verify Profile', `Profile **#${existingProfile.id}** re-verified as **${pending.rbxData.username}**`, '#2ECC71');
                 return interaction.editReply({ content: `✅ Verified as **${pending.rbxData.username}**! Profile ID: **#${existingProfile.id}**.`, components: [] });
             }
 
             const newId = db.nextId.toString(); db.nextId++;
             db.profiles[newId] = { id: newId, discordId: user.id, robloxUsername: pending.rbxData.username, robloxId: pending.rbxData.id, avatarUrl: pending.rbxData.avatar, stage: pending.synced.stage, country: pending.synced.country, wins: 0, losses: 0, streak: 0 };
             delete db.pendingVerifications[user.id]; saveData();
-            await logAction(guild, user.id, 'Create Profile', `Created Profile **#${newId}** | Roblox: **${pending.rbxData.username}** (\`${pending.rbxData.id}\`) | Stage: ${pending.synced.stage} | Country: ${pending.synced.country}`, '#2ECC71');
+            await logAction(guild, user.id, 'Create Profile', `Created Profile **#${newId}** | Roblox: **${pending.rbxData.username}**`, '#2ECC71');
             return interaction.editReply({ content: `✅ Verified as **${pending.rbxData.username}**! Profile ID: **#${newId}**.`, components: [] });
         }
 
@@ -854,8 +855,6 @@ client.on('interactionCreate', async interaction => {
             }
 
             await interaction.deferReply({ ephemeral: true });
-            const oldStage = profile.stage;
-            const oldCountry = profile.country;
             profile.stage = synced.stage; profile.country = synced.country;
             let rbxUpdate = false;
             if (profile.robloxId) {
@@ -868,7 +867,7 @@ client.on('interactionCreate', async interaction => {
             saveData();
             const lbIdx = db.leaderboard.indexOf(profile.id);
             if (lbIdx !== -1) await updateLB([lbIdx]);
-            await logAction(guild, user.id, 'Update Profile', `Profile **#${profile.id}** (${profile.robloxUsername}) | Stage: \`${oldStage}\` → \`${profile.stage}\` | Country: \`${oldCountry}\` → \`${profile.country}\``, '#3498DB');
+            await logAction(guild, user.id, 'Update Profile', `Profile **#${profile.id}** (${profile.robloxUsername}) updated roles.`, '#3498DB');
             return interaction.editReply({ content: `✅ **Updated:**\n- Avatar refreshed ${rbxUpdate ? '' : '(Skipped)'}\n- Stage: ${profile.stage}\n- Country: ${profile.country}` });
         }
 
@@ -895,7 +894,7 @@ client.on('interactionCreate', async interaction => {
             profile.robloxUsername = 'Unverified'; profile.robloxId = null; profile.avatarUrl = null; saveData();
             const lbIdx = db.leaderboard.indexOf(profile.id);
             if (lbIdx !== -1) await updateLB([lbIdx]);
-            await logAction(guild, user.id, 'Force Unverify', `Unverified Profile **#${profile.id}** (Disconnected Roblox account: **${prevRbx}**)`, '#E67E22');
+            await logAction(guild, user.id, 'Force Unverify', `Unverified Profile **#${profile.id}** (Disconnected: **${prevRbx}**)`, '#E67E22');
             return interaction.update({ content: '✅ Unverified. Stats kept.', components: [] });
         }
 
@@ -924,7 +923,7 @@ client.on('interactionCreate', async interaction => {
                     db.leaderboard[openSpot] = profile.id; saveData();
                     await updateLB([openSpot]);
                     await syncLeaderboardRoles();
-                    await logAction(guild, user.id, 'Claim Vacancy', `Profile **#${profile.id}** (${profile.robloxUsername}) claimed open spot **#${openSpot + 1}**`, '#2ECC71');
+                    await logAction(guild, user.id, 'Claim Vacancy', `Profile **#${profile.id}** claimed vacancy at **#${openSpot + 1}**`, '#2ECC71');
                     return interaction.editReply({ content: `✅ Claimed vacancy at #${openSpot + 1}!` });
                 }
                 return interaction.reply({ content: '❌ Not eligible for vacancy or range full.', ephemeral: true });
@@ -971,7 +970,7 @@ client.on('interactionCreate', async interaction => {
             delete pendingCreate[user.id]; db.leaderboard = Array(50).fill(null); saveData();
             await updateLB(null, true);
             await syncLeaderboardRoles();
-            await logAction(guild, user.id, 'Command: /create (Wipe)', 'Wiped existing leaderboard and reset all 50 slots to Vacant.', '#E74C3C');
+            await logAction(guild, user.id, 'Command: /create (Wipe)', 'Wiped leaderboard and reset slots.', '#E74C3C');
             return interaction.editReply({ content: '✅ Leaderboard wiped.' });
         }
 
@@ -989,7 +988,7 @@ client.on('interactionCreate', async interaction => {
             const targetId = customId.split('_')[2];
             const reason = interaction.fields.getTextInputValue('reason');
             await interaction.reply({ content: `Deleting ticket...`, ephemeral: true });
-            await logAction(guild, user.id, 'Delete Ticket', `Channel: **#${channel.name}** (\`${channel.id}\`) | Reason: ${reason}`, '#E74C3C');
+            await logAction(guild, user.id, 'Delete Ticket', `Channel: **#${channel.name}** | Reason: ${reason}`, '#E74C3C');
             const ticket = db.tickets[targetId];
             if (ticket) {
                 const d = getProfile(ticket.defenderId);
@@ -1016,22 +1015,16 @@ client.on('interactionCreate', async interaction => {
         const challengerMember = await guild.members.fetch(challengerProfile.discordId).catch(() => null);
         const targetMember = await guild.members.fetch(targetProfile.discordId).catch(() => null);
 
-        const channelName = `${challengerProfile.robloxUsername}-${cSpot}-${targetProfile.robloxUsername}-${dSpot}`.toLowerCase().replace(/[^a-z0-9-]/g, '');
+        const channelName = `${cSpot}-vs-${dSpot}`.toLowerCase().replace(/[^a-z0-9-]/g, '');
         
         const overwrites = [
             { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
             { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }
         ];
 
-        if (challengerMember) {
-            overwrites.push({ id: challengerMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
-        }
-        if (targetMember) {
-            overwrites.push({ id: targetMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
-        }
-        if (CONFIG.REF_ROLE) {
-            overwrites.push({ id: CONFIG.REF_ROLE, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
-        }
+        if (challengerMember) overwrites.push({ id: challengerMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
+        if (targetMember) overwrites.push({ id: targetMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
+        if (CONFIG.REF_ROLE) overwrites.push({ id: CONFIG.REF_ROLE, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
 
         const ticketCh = await guild.channels.create({
             name: channelName, 
@@ -1044,7 +1037,7 @@ client.on('interactionCreate', async interaction => {
         saveData();
         if (dSpot > 0) await updateLB([dSpot - 1]);
 
-        await logAction(guild, user.id, 'Challenge Created', `Challenger: **${challengerProfile.robloxUsername}** (#${challengerProfile.id} / Spot #${cSpot} / <@${challengerProfile.discordId}>)\nDefender: **${targetProfile.robloxUsername}** (#${targetProfile.id} / Spot #${dSpot} / <@${targetProfile.discordId}>)\nTicket: <#${ticketCh.id}> (\`${ticketCh.id}\`)`, '#F1C40F');
+        await logAction(guild, user.id, 'Challenge Created', `Challenger: **${challengerProfile.robloxUsername}** (#${cSpot}) vs Defender: **${targetProfile.robloxUsername}** (#${dSpot})\nTicket: <#${ticketCh.id}>`, '#F1C40F');
 
         const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`btn_del_ticket_${ticketCh.id}`).setLabel('DELETE').setStyle(ButtonStyle.Danger));
         await ticketCh.send({ content: `<@${targetProfile.discordId}> Your spot #${dSpot}\nID: ${targetProfile.id}\n\nis being challenged by <@${challengerProfile.discordId}> : (#${cSpot})\nChallenger ID: ${challengerProfile.id}\n\nDiscuss time below\n||<@&${CONFIG.REF_ROLE}>||`, components: [row] });
