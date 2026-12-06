@@ -862,34 +862,51 @@ client.on('interactionCreate', async interaction => {
         }
     }
 
-    // ---------- SELECT MENUS ----------
+// ---------- SELECT MENUS ----------
     if (interaction.isStringSelectMenu() && interaction.customId === 'select_challenge') {
         const targetId = interaction.values[0];
-        const challengerProfile = getProfileByDiscord(user.id); const targetProfile = getProfile(targetId);
-        const cSpot = db.leaderboard.indexOf(challengerProfile.id) + 1; const dSpot = db.leaderboard.indexOf(targetId) + 1;
+        const challengerProfile = getProfileByDiscord(user.id); 
+        const targetProfile = getProfile(targetId);
+        const cSpot = db.leaderboard.indexOf(challengerProfile.id) + 1; 
+        const dSpot = db.leaderboard.indexOf(targetId) + 1;
         await interaction.deferReply({ ephemeral: true });
         
+        // Ensure members are fetched so permissionOverwrites never throws InvalidType
+        const challengerMember = await guild.members.fetch(challengerProfile.discordId).catch(() => null);
+        const targetMember = await guild.members.fetch(targetProfile.discordId).catch(() => null);
+
         const channelName = `${challengerProfile.robloxUsername}-${cSpot}-${targetProfile.robloxUsername}-${dSpot}`.toLowerCase().replace(/[^a-z0-9-]/g, '');
+        
+        const overwrites = [
+            { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }
+        ];
+
+        if (challengerMember) {
+            overwrites.push({ id: challengerMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
+        }
+        if (targetMember) {
+            overwrites.push({ id: targetMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
+        }
+        if (CONFIG.REF_ROLE) {
+            overwrites.push({ id: CONFIG.REF_ROLE, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
+        }
+
         const ticketCh = await guild.channels.create({
-            name: channelName, parent: CONFIG.TICKET_CATEGORY,
-            permissionOverwrites: [
-                { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-                { id: challengerProfile.discordId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
-                { id: targetProfile.discordId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
-                { id: CONFIG.REF_ROLE, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
-                { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }
-            ]
+            name: channelName, 
+            parent: CONFIG.TICKET_CATEGORY,
+            permissionOverwrites: overwrites
         });
 
         db.tickets[ticketCh.id] = { challengerId: challengerProfile.id, defenderId: targetId };
-        targetProfile.status = 'Being Challenged'; saveData();
+        targetProfile.status = 'Being Challenged'; 
+        saveData();
         if (dSpot > 0) await updateLB([dSpot - 1]);
 
         const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`btn_del_ticket_${ticketCh.id}`).setLabel('DELETE').setStyle(ButtonStyle.Danger));
         await ticketCh.send({ content: `<@${targetProfile.discordId}> Your spot #${dSpot}\nID: ${targetProfile.id}\n\nis being challenged by <@${challengerProfile.discordId}> : (#${cSpot})\nChallenger ID: ${challengerProfile.id}\n\nDiscuss time below\n||<@&${CONFIG.REF_ROLE}>||`, components: [row] });
         return interaction.editReply(`✅ Ticket created: <#${ticketCh.id}>`);
     }
-});
 
 // ---------- Global Error Safety ----------
 process.on('unhandledRejection', error => {
