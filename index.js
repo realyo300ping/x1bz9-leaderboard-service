@@ -84,6 +84,7 @@ if (!db.leaderboard || db.leaderboard.length !== 50) {
 // ---------- Basic Helpers ----------
 const getProfile = (id) => db.profiles[id] || null;
 const getProfileByDiscord = (discordId) => Object.values(db.profiles).find(p => p.discordId === discordId);
+const isProfileVerified = (profile) => Boolean(profile && profile.robloxId && profile.robloxUsername && profile.robloxUsername !== 'Unverified');
 
 // ---------- Country Flag Emoji Mapper ----------
 function getCountryFlag(countryName) {
@@ -766,6 +767,23 @@ client.on('interactionCreate', async interaction => {
             if (!pending) return interaction.reply({ content: '❌ No pending verification found.', ephemeral: true });
             await interaction.deferReply({ ephemeral: true });
             if (!(await checkRobloxBio(pending.rbxData.id, pending.code))) return interaction.editReply(`❌ Code \`${pending.code}\` not found in bio.`);
+
+            const existingProfile = getProfileByDiscord(user.id);
+            if (existingProfile) {
+                existingProfile.robloxUsername = pending.rbxData.username;
+                existingProfile.robloxId = pending.rbxData.id;
+                existingProfile.avatarUrl = pending.rbxData.avatar;
+                existingProfile.stage = pending.synced.stage;
+                existingProfile.country = pending.synced.country;
+                delete db.pendingVerifications[user.id];
+                saveData();
+
+                const lbIdx = db.leaderboard.indexOf(existingProfile.id);
+                if (lbIdx !== -1) await updateLB([lbIdx]);
+
+                return interaction.editReply({ content: `✅ Verified as **${pending.rbxData.username}**! Profile ID: **#${existingProfile.id}**.`, components: [] });
+            }
+
             const newId = db.nextId.toString(); db.nextId++;
             db.profiles[newId] = { id: newId, discordId: user.id, robloxUsername: pending.rbxData.username, robloxId: pending.rbxData.id, avatarUrl: pending.rbxData.avatar, stage: pending.synced.stage, country: pending.synced.country, wins: 0, losses: 0, streak: 0 };
             delete db.pendingVerifications[user.id]; saveData();
@@ -775,9 +793,18 @@ client.on('interactionCreate', async interaction => {
         if (customId === 'btn_update') {
             const profile = getProfileByDiscord(user.id);
             if (!profile) return interaction.reply({ content: '❌ Create a profile first.', ephemeral: true });
-            await interaction.deferReply({ ephemeral: true });
             const synced = getSyncedRoles(member);
-            if (!synced.stage || !synced.country) return interaction.editReply('❌ Missing required roles for update.');
+            if (!synced.stage || !synced.country) return interaction.reply({ content: '❌ Missing required roles for update.', ephemeral: true });
+
+            // If unverified, pop up the exact same verification modal as a first-time user
+            if (!isProfileVerified(profile)) {
+                const modal = new ModalBuilder().setCustomId('modal_verify').setTitle('Roblox Verification');
+                const input = new TextInputBuilder().setCustomId('rbx_input').setLabel('Fill in your Roblox Username').setStyle(TextInputStyle.Short).setRequired(true);
+                modal.addComponents(new ActionRowBuilder().addComponents(input));
+                return interaction.showModal(modal);
+            }
+
+            await interaction.deferReply({ ephemeral: true });
             profile.stage = synced.stage; profile.country = synced.country;
             let rbxUpdate = false;
             if (profile.robloxId) {
@@ -794,8 +821,19 @@ client.on('interactionCreate', async interaction => {
         }
 
         if (customId === 'btn_unverify') {
-            const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('btn_confirm_unverify').setLabel('Yes, Unverify me').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('btn_cancel_unverify').setLabel('Cancel').setStyle(ButtonStyle.Secondary));
-            return interaction.reply({ content: '⚠️ Are you sure? You will lose Roblox data.', components: [row], ephemeral: true });
+            const profile = getProfileByDiscord(user.id);
+            if (!profile || !isProfileVerified(profile)) {
+                return interaction.reply({ content: '❌ There is not a single account connected to your profile.', ephemeral: true });
+            }
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_confirm_unverify').setLabel('Yes, Unverify me').setStyle(ButtonStyle.Danger),
+                new ButtonBuilder().setCustomId('btn_cancel_unverify').setLabel('Cancel').setStyle(ButtonStyle.Secondary)
+            );
+            return interaction.reply({
+                content: `⚠️ Are you sure? You will lose Roblox data. (Currently connected to **${profile.robloxUsername}**)`,
+                components: [row],
+                ephemeral: true
+            });
         }
 
         if (customId === 'btn_confirm_unverify') {
@@ -813,6 +851,10 @@ client.on('interactionCreate', async interaction => {
         if (customId === 'btn_challenge') {
             const profile = getProfileByDiscord(user.id);
             if (!profile) return interaction.reply({ content: '❌ Create a profile first.', ephemeral: true });
+            if (!isProfileVerified(profile)) {
+                return interaction.reply({ content: '❌ You are currently unverified. Press **Update** to verify a Roblox account first before challenging.', ephemeral: true });
+            }
+
             const lbIndex = db.leaderboard.indexOf(profile.id);
             
             if (lbIndex === -1) {
