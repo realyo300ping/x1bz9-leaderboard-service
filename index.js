@@ -86,6 +86,16 @@ const getProfile = (id) => db.profiles[id] || null;
 const getProfileByDiscord = (discordId) => Object.values(db.profiles).find(p => p.discordId === discordId);
 const isProfileVerified = (profile) => Boolean(profile && profile.robloxId && profile.robloxUsername && profile.robloxUsername !== 'Unverified');
 
+function getRobloxLinkDisplay(profile) {
+    if (!profile || !profile.robloxUsername || profile.robloxUsername === 'Unverified') {
+        return 'Unverified';
+    }
+    if (profile.robloxId) {
+        return `[${profile.robloxUsername}](https://www.roblox.com/users/${profile.robloxId}/profile)`;
+    }
+    return profile.robloxUsername;
+}
+
 // ---------- Country Flag Emoji Mapper ----------
 function getCountryFlag(countryName) {
     if (!countryName) return '-';
@@ -299,7 +309,14 @@ const commands = [
     new SlashCommandBuilder().setName('editprofile').setDescription('(Perm) Edit a profile')
         .addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true))
         .addStringOption(o => o.setName('field').setDescription('Field to edit').setRequired(true)
-            .addChoices({name: 'Roblox Username', value: 'robloxUsername'}, {name: 'Stage', value: 'stage'}, {name: 'Country', value: 'country'}, {name: 'Wins', value: 'wins'}, {name: 'Losses', value: 'losses'}))
+            .addChoices(
+                { name: 'Title / Display Name', value: 'displayName' },
+                { name: 'Roblox Username (Owner Only)', value: 'robloxUsername' },
+                { name: 'Stage', value: 'stage' },
+                { name: 'Country', value: 'country' },
+                { name: 'Wins', value: 'wins' },
+                { name: 'Losses', value: 'losses' }
+            ))
         .addStringOption(o => o.setName('value').setDescription('New Value').setRequired(true)),
     new SlashCommandBuilder().setName('deleteprofile').setDescription('(Perm) Delete a profile')
         .addIntegerOption(o => o.setName('id').setDescription('Profile ID').setRequired(true)),
@@ -383,8 +400,22 @@ function generateProfileEmbed(profile, member) {
     const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
     const joinedTs = member ? Math.floor(member.joinedTimestamp / 1000) : Math.floor(Date.now() / 1000);
     const flagEmoji = getCountryFlag(profile.country);
+    const titleName = profile.displayName || profile.robloxUsername || 'Unverified';
+    const rbxDisplay = getRobloxLinkDisplay(profile);
 
-    const embed = new EmbedBuilder().setColor('#000000').setTitle(`#${profile.id} · ${profile.robloxUsername || 'Unverified'}`).setDescription(`**Discord**: <@${profile.discordId}>\n**Roblox**: ${profile.robloxUsername || 'Unverified'}\n**Joined**: <t:${joinedTs}:D>\n**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n### Tokyo Ranking\n**Stage**: ${profile.stage || 'None'}\n**Country**: ${flagEmoji}\n**Rank** (Tokyo Leaderboard): ${rankStr}`);
+    const embed = new EmbedBuilder()
+        .setColor('#000000')
+        .setTitle(`#${profile.id} · ${titleName}`)
+        .setDescription(
+            `**Discord**: <@${profile.discordId}>\n` +
+            `**Roblox**: ${rbxDisplay}\n` +
+            `**Joined**: <t:${joinedTs}:D>\n` +
+            `**Record**: ${profile.wins} wins, ${profile.losses} losses (${winRate}% win rate) | Streak: ${profile.streak || 0}\n\n` +
+            `### Tokyo Ranking\n` +
+            `**Stage**: ${profile.stage || 'None'}\n` +
+            `**Country**: ${flagEmoji}\n` +
+            `**Rank** (Tokyo Leaderboard): ${rankStr}`
+        );
     if (profile.avatarUrl) embed.setThumbnail(profile.avatarUrl);
     return embed;
 }
@@ -404,13 +435,16 @@ function buildChannelEmbeds(boardIndex) {
         if (profile) {
             const winRate = (profile.wins + profile.losses) === 0 ? 0 : Math.round((profile.wins / (profile.wins + profile.losses)) * 100);
             const flagEmoji = getCountryFlag(profile.country);
+            const titleName = profile.displayName || profile.robloxUsername || 'Unverified';
+            const rbxLink = getRobloxLinkDisplay(profile);
 
             embed
                 .setColor('#000000')
-                .setTitle(`Rank #${spot + 1} - ${profile.robloxUsername}`)
+                .setTitle(`Rank #${spot + 1} - ${titleName}`)
                 .setDescription(
                     `**ID**: ${profile.id}\n` +
                     `| <@${profile.discordId}> |\n` +
+                    `<< | ${rbxLink} | >>\n` +
                     `Region: **Tokyo**\n` +
                     `Country: ${flagEmoji}\n` +
                     `Stage: **${profile.stage}**\n` +
@@ -427,7 +461,13 @@ function buildChannelEmbeds(boardIndex) {
             embed
                 .setColor('#606060')
                 .setTitle(`Rank #${spot + 1} - Vacant`)
-                .setDescription(`| Vacant |\nRegion: -\nCountry: -\nStage: -`);
+                .setDescription(
+                    `| Vacant |\n` +
+                    `<< | Vacant | >>\n` +
+                    `Region: -\n` +
+                    `Country: -\n` +
+                    `Stage: -`
+                );
         }
         embeds.push(embed);
     }
@@ -589,7 +629,7 @@ client.on('interactionCreate', async interaction => {
             const synced = getSyncedRoles(targetMember);
             if (!synced.stage || !synced.country) return interaction.reply({ content: `❌ User is missing required Stage or Country roles.`, ephemeral: true });
             const newId = db.nextId.toString(); db.nextId++;
-            db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: 'Unverified', robloxId: null, avatarUrl: null, stage: synced.stage, country: synced.country, wins: 0, losses: 0, streak: 0 };
+            db.profiles[newId] = { id: newId, discordId: targetUser.id, displayName: 'Unverified', robloxUsername: 'Unverified', robloxId: null, avatarUrl: null, stage: synced.stage, country: synced.country, wins: 0, losses: 0, streak: 0 };
             saveData();
             await logAction(guild, user.id, 'Command: /createprofile', `Created Profile **#${newId}** for <@${targetUser.id}>`, '#2ECC71');
             return interaction.reply({ content: `✅ Created profile **#${newId}** for <@${targetUser.id}>.`, ephemeral: true });
@@ -605,7 +645,7 @@ client.on('interactionCreate', async interaction => {
             const rbxData = await fetchRobloxData(rbxName);
             const newId = db.nextId.toString(); db.nextId++;
             const finalRbx = rbxData ? rbxData.username : rbxName;
-            db.profiles[newId] = { id: newId, discordId: targetUser.id, robloxUsername: finalRbx, robloxId: rbxData ? rbxData.id : null, avatarUrl: rbxData ? rbxData.avatar : null, stage, country, wins: 0, losses: 0, streak: 0 };
+            db.profiles[newId] = { id: newId, discordId: targetUser.id, displayName: finalRbx, robloxUsername: finalRbx, robloxId: rbxData ? rbxData.id : null, avatarUrl: rbxData ? rbxData.avatar : null, stage, country, wins: 0, losses: 0, streak: 0 };
             saveData();
             await logAction(guild, user.id, 'Command: /manualcreateprofile', `Created Profile **#${newId}** | Roblox: **${finalRbx}**`, '#2ECC71');
             return interaction.editReply({ content: `✅ Manually created Profile **#${newId}**.` });
@@ -617,13 +657,32 @@ client.on('interactionCreate', async interaction => {
             const value = interaction.options.getString('value');
             const profile = getProfile(id);
             if (!profile) return interaction.reply({ content: `❌ Profile ID ${id} does not exist.`, ephemeral: true });
+
+            if (field === 'robloxUsername' && !isOwner) {
+                return interaction.reply({ content: '❌ Only the server owner can edit the verified Roblox username.', ephemeral: true });
+            }
+
             await interaction.deferReply({ ephemeral: true });
             const oldVal = profile[field];
-            profile[field] = isNaN(value) ? value : parseInt(value); saveData();
+
+            if (field === 'robloxUsername') {
+                const rbxData = await fetchRobloxData(value);
+                if (rbxData) {
+                    profile.robloxUsername = rbxData.username;
+                    profile.robloxId = rbxData.id;
+                    profile.avatarUrl = rbxData.avatar;
+                } else {
+                    profile.robloxUsername = value;
+                }
+            } else {
+                profile[field] = isNaN(value) ? value : parseInt(value);
+            }
+            saveData();
+
             const lbIdx = db.leaderboard.indexOf(id);
             if (lbIdx !== -1) await updateLB([lbIdx]);
             await logAction(guild, user.id, 'Command: /editprofile', `Profile **#${id}** | Field \`${field}\`: \`${oldVal}\` → \`${profile[field]}\``, '#F1C40F');
-            return interaction.editReply({ content: `✅ Updated **${field}** for Profile #${id} to \`${value}\`.` });
+            return interaction.editReply({ content: `✅ Updated **${field}** for Profile #${id} to \`${profile[field]}\`.` });
         }
 
         if (commandName === 'deleteprofile') {
@@ -658,14 +717,17 @@ client.on('interactionCreate', async interaction => {
             let winner = null;
             let loser = null;
 
-            if (winnerInput.includes('challenger') || winnerInput === cProfile.robloxUsername.toLowerCase() || winnerInput === cProfile.id) {
+            const cDisplay = (cProfile.displayName || '').toLowerCase();
+            const dDisplay = (dProfile.displayName || '').toLowerCase();
+
+            if (winnerInput.includes('challenger') || winnerInput === cProfile.robloxUsername.toLowerCase() || (cDisplay && winnerInput === cDisplay) || winnerInput === cProfile.id) {
                 winner = cProfile;
                 loser = dProfile;
-            } else if (winnerInput.includes('defender') || winnerInput === dProfile.robloxUsername.toLowerCase() || winnerInput === dProfile.id) {
+            } else if (winnerInput.includes('defender') || winnerInput === dProfile.robloxUsername.toLowerCase() || (dDisplay && winnerInput === dDisplay) || winnerInput === dProfile.id) {
                 winner = dProfile;
                 loser = cProfile;
             } else {
-                return interaction.reply({ content: `❌ Could not determine winner from "${winnerInput}". Type "challenger", "defender", or the winner's Roblox username.`, ephemeral: true });
+                return interaction.reply({ content: `❌ Could not determine winner from "${winnerInput}". Type "challenger", "defender", or the winner's username.`, ephemeral: true });
             }
 
             await interaction.deferReply();
@@ -676,7 +738,6 @@ client.on('interactionCreate', async interaction => {
             if (cSpot !== -1) changedSpots.push(cSpot);
             if (dSpot !== -1) changedSpots.push(dSpot);
 
-            // Swap ONLY if the Challenger (lower-ranked / higher index) wins against the Defender
             let swapped = false;
             if (winner.id === cProfile.id && cSpot !== -1 && dSpot !== -1 && cSpot > dSpot) {
                 db.leaderboard[dSpot] = cProfile.id;
@@ -752,7 +813,7 @@ client.on('interactionCreate', async interaction => {
         }
 
         if (commandName === 'view') {
-            const list = db.leaderboard.map((pid, i) => !pid ? `#${i + 1}: Vacant` : `#${i + 1}: ${getProfile(pid)?.robloxUsername || 'Unknown'} (ID: ${pid})`).join('\n');
+            const list = db.leaderboard.map((pid, i) => !pid ? `#${i + 1}: Vacant` : `#${i + 1}: ${getProfile(pid)?.displayName || getProfile(pid)?.robloxUsername || 'Unknown'} (ID: ${pid})`).join('\n');
             return interaction.reply({ content: `**LB Data:**\n${list.slice(0, 1900)}`, ephemeral: true });
         }
 
@@ -819,7 +880,11 @@ client.on('interactionCreate', async interaction => {
 
             const existingProfile = getProfileByDiscord(user.id);
             if (existingProfile) {
+                const wasUnverifiedOrSame = !existingProfile.displayName || existingProfile.displayName === 'Unverified' || existingProfile.displayName === existingProfile.robloxUsername;
                 existingProfile.robloxUsername = pending.rbxData.username;
+                if (wasUnverifiedOrSame) {
+                    existingProfile.displayName = pending.rbxData.username;
+                }
                 existingProfile.robloxId = pending.rbxData.id;
                 existingProfile.avatarUrl = pending.rbxData.avatar;
                 existingProfile.stage = pending.synced.stage;
@@ -835,7 +900,19 @@ client.on('interactionCreate', async interaction => {
             }
 
             const newId = db.nextId.toString(); db.nextId++;
-            db.profiles[newId] = { id: newId, discordId: user.id, robloxUsername: pending.rbxData.username, robloxId: pending.rbxData.id, avatarUrl: pending.rbxData.avatar, stage: pending.synced.stage, country: pending.synced.country, wins: 0, losses: 0, streak: 0 };
+            db.profiles[newId] = {
+                id: newId,
+                discordId: user.id,
+                displayName: pending.rbxData.username,
+                robloxUsername: pending.rbxData.username,
+                robloxId: pending.rbxData.id,
+                avatarUrl: pending.rbxData.avatar,
+                stage: pending.synced.stage,
+                country: pending.synced.country,
+                wins: 0,
+                losses: 0,
+                streak: 0
+            };
             delete db.pendingVerifications[user.id]; saveData();
             await logAction(guild, user.id, 'Create Profile', `Created Profile **#${newId}** | Roblox: **${pending.rbxData.username}**`, '#2ECC71');
             return interaction.editReply({ content: `✅ Verified as **${pending.rbxData.username}**! Profile ID: **#${newId}**.`, components: [] });
@@ -891,7 +968,14 @@ client.on('interactionCreate', async interaction => {
             const profile = getProfileByDiscord(user.id);
             if (!profile) return interaction.update({ content: '❌ No profile.', components: [] });
             const prevRbx = profile.robloxUsername;
-            profile.robloxUsername = 'Unverified'; profile.robloxId = null; profile.avatarUrl = null; saveData();
+            if (!profile.displayName || profile.displayName === prevRbx) {
+                profile.displayName = 'Unverified';
+            }
+            profile.robloxUsername = 'Unverified';
+            profile.robloxId = null;
+            profile.avatarUrl = null;
+            saveData();
+
             const lbIdx = db.leaderboard.indexOf(profile.id);
             if (lbIdx !== -1) await updateLB([lbIdx]);
             await logAction(guild, user.id, 'Force Unverify', `Unverified Profile **#${profile.id}** (Disconnected: **${prevRbx}**)`, '#E67E22');
@@ -940,7 +1024,10 @@ client.on('interactionCreate', async interaction => {
                 if (!targetId) continue;
                 const tp = getProfile(targetId);
                 if (tp) {
-                    options.push({ label: `#${targetSpot} ${tp.robloxUsername}`, value: targetId });
+                    const labelName = tp.displayName && tp.displayName !== tp.robloxUsername
+                        ? `${tp.displayName} (${tp.robloxUsername})`
+                        : tp.robloxUsername;
+                    options.push({ label: `#${targetSpot} ${labelName}`.slice(0, 100), value: targetId });
                     filledFound++;
                 }
             }
