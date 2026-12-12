@@ -202,14 +202,39 @@ async function fetchRobloxData(username) {
 
 async function checkRobloxBio(userId, code) {
     try {
-        const res = await fetch(`https://users.roblox.com/v1/users/${userId}`);
-        const data = await res.json();
-        return data.description && data.description.includes(code);
-    } catch { return false; }
+        // 1. Primary check via Roblox Users API (with cache-buster)
+        const res = await fetch(`https://users.roblox.com/v1/users/${userId}?_=${Date.now()}`, {
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.description && data.description.includes(code)) {
+                return true;
+            }
+            console.log(`[Verify Debug] API description for ${userId}:`, JSON.stringify(data.description));
+        }
+
+        // 2. Fallback check via public profile page HTML
+        const pageRes = await fetch(`https://www.roblox.com/users/${userId}/profile?_=${Date.now()}`, {
+            cache: 'no-store',
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+        });
+        if (pageRes.ok) {
+            const html = await pageRes.text();
+            if (html.includes(code)) return true;
+        }
+
+        return false;
+    } catch (err) {
+        console.error('[Verify Debug] Bio check error:', err);
+        return false;
+    }
 }
 
 function generateCode() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    // Removed lookalike characters: 0, O, o, 1, l, I
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
     let code = '';
     for (let i = 0; i < 5; i++) code += chars.charAt(Math.floor(Math.random() * chars.length));
     return `tsbth-${code}`;
